@@ -13,13 +13,35 @@ function ratingContext({ user = { id: "listener" }, rpc, getSession } = {}) {
   const end = app.indexOf("window.BOMPresentationBridge = Object.freeze", start);
   const context = {
     currentUser: user,
+    privateSessionGeneration: 0,
     supabaseClient: {
       rpc: rpc || (async () => ({ data: [], error: null })),
       auth: { getSession: getSession || (async () => ({ data: { session: { user } }, error: null })) }
     },
     Map, Set, Number, String, Promise
   };
-  vm.runInNewContext(`let currentUser=context.currentUser; const supabaseClient=context.supabaseClient;${app.slice(start, end)};context.load=loadHistoricalChartRatingSummaries;context.save=saveHistoricalChartEntryRating;`, { context, Map, Set, Number, String, Promise });
+  vm.runInNewContext(`
+    let currentUser = context.currentUser;
+    let privateSessionGeneration = context.privateSessionGeneration;
+    const supabaseClient = context.supabaseClient;
+    function capturePrivateSession(userId = currentUser?.id || "") {
+      return { generation: privateSessionGeneration, userId: String(userId || "") };
+    }
+    function isPrivateSessionCurrent(snapshot) {
+      return Boolean(snapshot) &&
+        snapshot.generation === privateSessionGeneration &&
+        snapshot.userId === String(currentUser?.id || "");
+    }
+    function assertPrivateSessionCurrent(snapshot) {
+      if (isPrivateSessionCurrent(snapshot)) return;
+      const error = new Error("The signed-in account changed while private data was loading.");
+      error.code = "STALE_PRIVATE_SESSION";
+      throw error;
+    }
+    ${app.slice(start, end)}
+    context.load = loadHistoricalChartRatingSummaries;
+    context.save = saveHistoricalChartEntryRating;
+  `, { context, Map, Set, Number, String, Promise });
   return context;
 }
 

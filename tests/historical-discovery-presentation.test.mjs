@@ -21,13 +21,13 @@ test("historical songs distinguish canonical community ratings from personal rat
   assert.doesNotMatch(mapping, /supabaseClient|fetch\(/);
 });
 
-test("historical discovery batches complete canonical rating rows before deriving the personal rating", () => {
-  const loading = app.match(/const \[occurrenceRatingResult, canonicalRatingResult\][\s\S]*?const ratingByCanonicalId[^;]+;/)?.[0] || "";
-  assert.match(loading, /select\("user_id,song_id,canonical_song_id,rating"\)/);
-  assert.match(loading, /historicalCanonicalRatings = mergeRatingRows/);
+test("historical discovery keeps owner ratings separate from community summaries", () => {
+  const loading = app.match(/const \[occurrenceRatings, canonicalRatings\][\s\S]*?const ratingByCanonicalId[^;]+;/)?.[0] || "";
+  assert.match(loading, /fetchOwnerRowsInChunks\([\s\S]*?"song_ratings"/);
+  assert.match(loading, /loadCommunityRatingContext/);
+  assert.match(loading, /historicalOwnerRatings = mergeRatingRows/);
   assert.match(loading, /allSongRatings = mergeRatingRows/);
-  assert.match(loading, /rating\.user_id === currentUser\.id/);
-  assert.doesNotMatch(loading, /\.eq\("user_id", currentUser\.id\)/);
+  assert.doesNotMatch(loading, /\.from\("song_ratings"\)/);
 });
 
 test("historical cards render one artwork surface and a separate No. 1 badge", () => {

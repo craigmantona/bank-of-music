@@ -237,15 +237,16 @@ test("playlist integration uses the trusted resolver and preserves playlist defi
     readFile(new URL("../supabase/functions/rapid-processor/spotify-token.ts", import.meta.url), "utf8")
   ]);
   assert.match(app, /resolveQuickRateSpotifyTrack\(track\.song\)/);
-  assert.match(app, /await refreshCurrentUserSpotifyRatings\(\)/);
+  assert.match(app, /if \(!isTop100\) await refreshCurrentUserSpotifyRatings\(\)/);
   assert.match(app, /findSongForRating\(\s*ratingRow,\s*allSongs,\s*getCanonicalSongId/);
+  assert.match(app, /rpc\("get_global_top_tracks", \{\s*p_limit: 100/);
   assert.match(resolver, /persistSpotifyTrackId\(admin, song\.id, match\.id\)/);
   for (const threshold of [7, 8, 9, 10]) {
     assert.match(html, new RegExp(`data-minimum-rating="${threshold}"`));
   }
   assert.match(html, /data-playlist-type="global-top-100"/);
-  assert.match(app, /track\.ratingCount >= 3/);
-  assert.match(app, /\.slice\(0, 100\)/);
+  assert.match(app, /ratingCount: Number\(row\.rating_count \|\| 0\)/);
+  assert.doesNotMatch(app.match(/async function getGlobalTop100TracksForSpotify[\s\S]*?\n\}/)?.[0] || "", /allSongRatings|user_id/);
 });
 
 test("album rendering does not automatically schedule Spotify track searches", async () => {

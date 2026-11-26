@@ -97,10 +97,11 @@ test("Charts include loading, empty and retryable error states", () => {
   assert.match(app, /Chart context load failed[\s\S]*renderError\(\)/);
 });
 
-test("Charts hydrate only matching recording context and relevant ratings", async () => {
+test("Charts hydrate only matching recording context and chart-provided aggregates", async () => {
   const canonicalId = "11111111-1111-4111-8111-111111111111";
   const recordingId = "22222222-2222-4222-8222-222222222222";
   const calls = [];
+  const communitySummaries = new Map();
   const rows = {
     "songs:id": [
       { id: 11, album_id: 1, canonical_song_id: canonicalId, external_source: "musicbrainz", external_id: recordingId },
@@ -128,11 +129,16 @@ test("Charts hydrate only matching recording context and relevant ratings", asyn
     allAlbums: [{ id: 1 }, { id: 2 }, { id: 3 }],
     allSongs: [],
     allSongRatings: [],
+    communitySongRatingSummariesByKey: communitySummaries,
     async fetchRowsInChunks(table, column, values, columns) {
       calls.push({ table, column, values: [...values], columns });
       return rows[`${table}:${column}`] || [];
     },
     getCanonicalSongId: song => String(song?.canonical_song_id || ""),
+    getCommunitySongRatingKey: song => song?.canonical_song_id ? `canonical:${song.canonical_song_id}` : `song:${Number(song?.id)}`,
+    mergeCommunitySongRatingSummaries(summaryRows) {
+      summaryRows.forEach(row => communitySummaries.set(row.rating_key, { avg: Number(row.average_rating), count: Number(row.rating_count) }));
+    },
     getConfirmedMusicBrainzRecordingId: song => song?.external_source === "musicbrainz" ? String(song.external_id || "") : "",
     mergeRowsById(existing, incoming) {
       const merged = new Map(existing.map(row => [String(row.id), row]));
@@ -142,13 +148,19 @@ test("Charts hydrate only matching recording context and relevant ratings", asyn
   };
   vm.runInNewContext(extract("async function loadChartSongContext", "async function loadCharts"), context);
 
-  await context.loadChartSongContext([{ item_id: 11 }, { item_id: 21 }]);
+  await context.loadChartSongContext([
+    { item_id: 11, average_rating: 9, rating_count: 4 },
+    { item_id: 21, average_rating: 8, rating_count: 3 }
+  ]);
 
   assert.deepEqual(context.allSongs.map(row => row.id).sort((a, b) => a - b), [11, 12, 21, 22]);
   assert.deepEqual(context.allAlbums.map(row => row.id).sort((a, b) => a - b), [1, 2, 3, 4]);
-  assert.equal(context.allSongRatings.length, 3);
+  assert.equal(context.allSongRatings.length, 0);
+  assert.equal(context.communitySongRatingSummariesByKey.get(`canonical:${canonicalId}`).count, 4);
+  assert.equal(context.communitySongRatingSummariesByKey.get("song:21").count, 3);
   assert.deepEqual(calls.filter(call => call.table === "songs").map(call => call.column), ["id", "canonical_song_id", "external_id"]);
   assert.deepEqual(calls.find(call => call.table === "albums")?.values, [4]);
+  assert.equal(calls.some(call => call.table === "song_ratings"), false);
   assert.equal(calls.some(call => ["canonical_recordings", "followed_artists", "catalogue_release_group_exclusions"].includes(call.table)), false);
 });
 
@@ -168,8 +180,9 @@ test("Charts reuse an already loaded full catalogue", async () => {
   assert.equal(calls, 0);
 });
 
-test("Charts retain full-catalogue rating order for conflicting recording occurrences", async () => {
+test("Charts do not hydrate conflicting raw recording ratings", async () => {
   const recordingId = "22222222-2222-4222-8222-222222222222";
+  const communitySummaries = new Map();
   const rows = {
     "songs:id": [
       { id: 21, album_id: 1, canonical_song_id: null, external_source: "musicbrainz", external_id: recordingId }
@@ -191,10 +204,15 @@ test("Charts retain full-catalogue rating order for conflicting recording occurr
     allAlbums: [{ id: 1 }, { id: 2 }],
     allSongs: [],
     allSongRatings: [],
+    communitySongRatingSummariesByKey: communitySummaries,
     async fetchRowsInChunks(table, column) {
       return rows[`${table}:${column}`] || [];
     },
     getCanonicalSongId: () => "",
+    getCommunitySongRatingKey: song => `song:${Number(song?.id)}`,
+    mergeCommunitySongRatingSummaries(summaryRows) {
+      summaryRows.forEach(row => communitySummaries.set(row.rating_key, { avg: Number(row.average_rating), count: Number(row.rating_count) }));
+    },
     getConfirmedMusicBrainzRecordingId: song => song?.external_source === "musicbrainz" ? String(song.external_id || "") : "",
     getSongRatingOccurrenceIds: () => [21, 22],
     mergeRowsById(existing, incoming) {
@@ -204,15 +222,11 @@ test("Charts retain full-catalogue rating order for conflicting recording occurr
     }
   };
   vm.runInNewContext(extract("async function loadChartSongContext", "async function loadCharts"), context);
-  vm.runInNewContext(extract("function getSongAverage", "function getYourAlbumRating"), context);
 
-  await context.loadChartSongContext([{ item_id: 21 }]);
+  await context.loadChartSongContext([{ item_id: 21, average_rating: 9, rating_count: 3 }]);
 
-  assert.deepEqual(Array.from(context.allSongRatings, row => row.id), [5, 12]);
-  assert.deepEqual(
-    JSON.parse(JSON.stringify(context.getSongAverage(21))),
-    { avg: 9, count: 1 }
-  );
+  assert.equal(context.allSongRatings.length, 0);
+  assert.deepEqual(JSON.parse(JSON.stringify(context.communitySongRatingSummariesByKey.get("song:21"))), { avg: 9, count: 3 });
 });
 
 test("Charts preserve shared ratings and preferred recording occurrences", () => {
@@ -241,8 +255,8 @@ test("Charts preserve shared ratings and preferred recording occurrences", () =>
 
   assert.equal(model.tracks[0].id, 12);
   assert.equal(model.tracks[0].albumTitle, "The Original Album");
-  assert.equal(model.tracks[0].averageRating, 9);
-  assert.equal(model.tracks[0].ratingCount, 2);
+  assert.equal(model.tracks[0].averageRating, 6);
+  assert.equal(model.tracks[0].ratingCount, 1);
 });
 
 test("Charts preserve existing item navigation and legacy rollback", () => {

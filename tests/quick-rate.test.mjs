@@ -9,6 +9,29 @@ const [app, styles, discover] = await Promise.all([
 ]);
 function extract(start, end) { return app.slice(app.indexOf(start), app.indexOf(end, app.indexOf(start))); }
 
+function privateSessionGlobals(userId = 'me') {
+  const state = {generation: 0, userId: String(userId || '')};
+  const isPrivateSessionCurrent = snapshot => Boolean(snapshot) &&
+    snapshot.generation === state.generation &&
+    snapshot.userId === state.userId;
+  return {
+    privateSessionState: state,
+    capturePrivateSession(requestedUserId = state.userId) {
+      return {generation: state.generation, userId: String(requestedUserId || '')};
+    },
+    isPrivateSessionCurrent,
+    assertPrivateSessionCurrent(snapshot) {
+      if (isPrivateSessionCurrent(snapshot)) return;
+      const error = new Error('The signed-in account changed while private data was loading.');
+      error.code = 'STALE_PRIVATE_SESSION';
+      throw error;
+    },
+    isStalePrivateSessionError(error) {
+      return error?.code === 'STALE_PRIVATE_SESSION';
+    }
+  };
+}
+
 test('Quick Rate excludes own track ratings, deleted and duplicate tracks without mutating catalogue', () => {
   const recordingId = 'cae8bbec-c2ff-4972-9218-8f90acb07b1b';
   const songs = [
@@ -38,7 +61,10 @@ test('Quick Rate avoids consecutive artists where another queued track is availa
 test('Quick Rate paginates own ratings and propagates query failures', async () => {
   const calls = [];
   const query = {select(){return this}, order(){return this}, eq(...args){calls.push(args); return this}, async range(from, to){calls.push([from,to]); return {data:from === 0 ? Array(1000).fill({id:1}) : [{id:2}]}}};
-  const context = vm.createContext({supabaseClient:{from:()=>query}});
+  const context = vm.createContext({
+    ...privateSessionGlobals(),
+    supabaseClient:{from:()=>query}
+  });
   vm.runInContext(extract('async function fetchQuickRateRows', 'async function openQuickRate'), context);
   assert.equal((await context.fetchQuickRateRows('song_ratings','id','me')).length,1001);
   assert.deepEqual(calls, [['user_id','me'],[0,999],['user_id','me'],[1000,1999]]);
@@ -97,6 +123,7 @@ test('rating mutations make every in-flight caller refetch, including pre-invali
   let calls = 0;
   const asyncContext = vm.createContext({
     Map,
+    ...privateSessionGlobals(),
     currentUser:{id:'me'},
     allSongRatings:[],
     QUICK_RATE_UK_SINGLES:{},
@@ -146,6 +173,8 @@ test('superseded Quick Rate failures join the current generation and active fail
   let calls = 0;
   const context = vm.createContext({
     Map,
+    ...privateSessionGlobals(),
+    currentUser:{id:'me'},
     QUICK_RATE_UK_SINGLES:{},
     mergeRowsById:(_existing,incoming)=>incoming,
     supabaseClient:{rpc:()=>{
@@ -183,6 +212,7 @@ test('Quick Rate reuses track rating upsert and reports success only after persi
     select(){return this}, eq(){return Promise.resolve({data:[],error:null})}
   };
   const context = vm.createContext({
+    ...privateSessionGlobals(),
     currentUser:{id:'me'}, document:{getElementById:()=>null}, globalSearchMessage:{}, selectedItem:null, selectedItemDetail:null,
     allSongs:[{id:123,title:'Track',artist:'Artist'}], allSongRatings:[],
     supabaseClient:{from:()=>tableClient},
@@ -213,6 +243,7 @@ test('track rating follows an exact confirmed MusicBrainz recording across album
     eq(){ return Promise.resolve({data:context.allSongRatings,error:null}); }
   };
   context = vm.createContext({
+    ...privateSessionGlobals(),
     currentUser:{id:'me'}, document:{getElementById:()=>null}, globalSearchMessage:{},
     selectedItem:{type:'song',savedSongId:202}, selectedItemDetail:null,
     allSongs:[
@@ -251,6 +282,7 @@ test('canonical save writes one authoritative rating and all occurrences read it
   const canonicalId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
   const writes = [];
   const context = vm.createContext({
+    ...privateSessionGlobals(),
     currentUser:{id:'me'}, document:{getElementById:()=>null}, globalSearchMessage:{},
     selectedItem:null, selectedItemDetail:null,
     allSongs:[
@@ -294,6 +326,7 @@ test('deleting a track rating removes only the user canonical occurrences withou
     async in(column, values) { calls.push(['in', column, [...values]]); return {error:null}; }
   };
   const context = vm.createContext({
+    ...privateSessionGlobals(),
     currentUser:{id:'me'},
     allSongs:songs,
     allSongRatings:[
@@ -344,6 +377,7 @@ test('Quick Rate does not overwrite a different selected track detail rating', a
     select(){return this}, eq(){return Promise.resolve({data:[],error:null})}
   };
   const context = vm.createContext({
+    ...privateSessionGlobals(),
     currentUser:{id:'me'}, document:{getElementById:()=>null}, globalSearchMessage:{},
     selectedItem:{type:'song',savedSongId:1,title:'Track A',artist:'Artist A'},
     selectedItemDetail:{querySelector:()=>detailRating},

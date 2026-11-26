@@ -55,12 +55,17 @@ test("diversity backfill never exceeds the 12-album carousel limit", () => {
 });
 
 test("album page lazy-hydrates a responsive, navigable carousel", () => {
+  const recommendationStart = app.indexOf("async function loadAlbumRecommendations");
+  const recommendationEnd = app.indexOf("function hydrateStageOneAlbumRecommendations", recommendationStart);
+  const recommendationSource = app.slice(recommendationStart, recommendationEnd);
   assert.match(album, /id="bomV1AlbumRecommendations"/);
   assert.match(album, /loading="lazy"/);
   assert.match(album, /data-library-type="album" data-album-id=/);
   assert.match(app, /IntersectionObserver/);
   assert.match(app, /rootMargin: "500px 0px"/);
-  assert.match(app, /from\("ratings"\)\.select\("album_id,rating"\)\.eq\("user_id", currentUser\.id\)/);
+  assert.match(recommendationSource, /const sessionSnapshot = capturePrivateSession\(\)/);
+  assert.match(recommendationSource, /from\("ratings"\)\.select\("album_id,rating"\)\.eq\("user_id", sessionSnapshot\.userId\)/);
+  assert.match(recommendationSource, /assertPrivateSessionCurrent\(sessionSnapshot\)/);
   assert.match(app, /Number\(currentRating\) >= 7 \? "Because you liked this album" : "Discover something similar"/);
   assert.match(styles, /\.bom-v1-recommendation-carousel[^}]*overflow-x: auto/);
   assert.match(styles, /@media \(max-width: 900px\)[\s\S]*\.bom-v1-recommendation-carousel/);
