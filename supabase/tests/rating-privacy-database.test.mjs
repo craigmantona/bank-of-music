@@ -5,6 +5,7 @@ import test from "node:test";
 
 const require = createRequire(process.env.CATALOGUE_TEST_PACKAGE || import.meta.url);
 const { PGlite } = require("@electric-sql/pglite");
+const { pgcrypto } = require("@electric-sql/pglite/contrib/pgcrypto");
 
 const additiveMigration = readFileSync(
   new URL("../migrations/20261126091531_add_rating_privacy_projections.sql", import.meta.url),
@@ -28,12 +29,34 @@ const USERS = {
 };
 const CANONICAL = "20000000-0000-4000-8000-000000000001";
 
-async function fixtureDatabase() {
-  const db = new PGlite();
+async function fixtureDatabase({
+  supabaseAdminPublicObject = false,
+  publicExtension = false
+} = {}) {
+  const db = new PGlite({ extensions: { pgcrypto } });
   await db.exec(`
     create role anon;
     create role authenticated;
     create role service_role bypassrls;
+    create role supabase_admin;
+    grant usage, create on schema public to supabase_admin;
+
+    -- Reproduce the broad project defaults that the security migration must
+    -- narrow for application-owned objects. Platform-owned defaults are
+    -- intentionally represented separately and controlled by schema placement.
+    alter default privileges for role postgres in schema public
+      grant all on tables to anon, authenticated, service_role;
+    alter default privileges for role postgres in schema public
+      grant all on sequences to anon, authenticated, service_role;
+    alter default privileges for role postgres in schema public
+      grant all on functions to anon, authenticated, service_role;
+    alter default privileges for role supabase_admin in schema public
+      grant all on tables to anon, authenticated, service_role;
+    alter default privileges for role supabase_admin in schema public
+      grant all on sequences to anon, authenticated, service_role;
+    alter default privileges for role supabase_admin in schema public
+      grant all on functions to anon, authenticated, service_role;
+
     create schema auth;
     create schema private;
 
@@ -322,6 +345,17 @@ async function fixtureDatabase() {
     grant execute on function private.set_historical_chart_entry_rating(bigint, smallint)
       to authenticated;
   `);
+
+  if (supabaseAdminPublicObject) {
+    await db.exec(`
+      set role supabase_admin;
+      create table public.platform_owned_public_probe(id integer);
+      reset role;
+    `);
+  }
+  if (publicExtension) {
+    await db.exec("create extension pgcrypto with schema public");
+  }
 
   await db.query(`
     insert into auth.users(id,email)
@@ -647,6 +681,83 @@ test("rating privacy migrations publish only safe aggregates and enforce role is
   assert.deepEqual(await rawRatingSnapshot(db), rawRatingsBefore);
 
   await db.exec(restrictiveMigration);
+
+  await db.exec(`
+    create table public.rating_privacy_default_acl_table(id integer);
+    create sequence public.rating_privacy_default_acl_sequence;
+    create function public.rating_privacy_default_acl_function()
+      returns integer language sql immutable as $$ select 1 $$;
+  `);
+  const futureObjectPrivileges = (await db.query(`
+    select role_name, object_type, privilege_name, allowed
+    from (
+      select role_name, 'table'::text object_type, privilege_name,
+        has_table_privilege(
+          role_name,
+          'public.rating_privacy_default_acl_table',
+          privilege_name
+        ) allowed
+      from unnest(array['anon', 'authenticated']) role_name
+      cross join unnest(array[
+        'SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES',
+        'TRIGGER', 'MAINTAIN'
+      ]) privilege_name
+      union all
+      select role_name, 'sequence', privilege_name,
+        has_sequence_privilege(
+          role_name,
+          'public.rating_privacy_default_acl_sequence',
+          privilege_name
+        ) allowed
+      from unnest(array['anon', 'authenticated']) role_name
+      cross join unnest(array['USAGE', 'SELECT', 'UPDATE']) privilege_name
+      union all
+      select role_name, 'function', 'EXECUTE',
+        has_function_privilege(
+          role_name,
+          'public.rating_privacy_default_acl_function()',
+          'EXECUTE'
+        ) allowed
+      from unnest(array['anon', 'authenticated']) role_name
+    ) privilege_matrix
+    order by role_name, object_type, privilege_name
+  `)).rows;
+  assert.equal(futureObjectPrivileges.length, 24);
+  assert.ok(futureObjectPrivileges.every((row) => row.allowed === false));
+  assert.equal(Number((await db.query(`
+    select count(*) as count
+    from pg_catalog.pg_proc function_row
+    cross join lateral pg_catalog.aclexplode(
+      coalesce(
+        function_row.proacl,
+        pg_catalog.acldefault('f', function_row.proowner)
+      )
+    ) function_acl
+    where function_row.oid =
+      'public.rating_privacy_default_acl_function()'::regprocedure
+      and function_acl.grantee = 0
+      and function_acl.privilege_type = 'EXECUTE'
+  `)).rows[0].count), 0);
+  assert.deepEqual((await db.query(`
+    select
+      (select count(*)::integer from pg_catalog.pg_extension
+        where extnamespace = 'public'::regnamespace) as public_extensions,
+      (
+        select count(*)::integer
+        from (
+          select relation_row.oid
+          from pg_catalog.pg_class relation_row
+          where relation_row.relnamespace = 'public'::regnamespace
+            and relation_row.relowner = 'supabase_admin'::regrole
+            and relation_row.relkind in ('r', 'p', 'v', 'm', 'f', 'S')
+          union all
+          select function_row.oid
+          from pg_catalog.pg_proc function_row
+          where function_row.pronamespace = 'public'::regnamespace
+            and function_row.proowner = 'supabase_admin'::regrole
+        ) platform_owned
+      ) as platform_owned_public_objects
+  `)).rows, [{ public_extensions: 0, platform_owned_public_objects: 0 }]);
 
   const after = (await db.query(`select
     (select count(*) from ratings) album_count,
@@ -1156,5 +1267,25 @@ test("rating privacy migrations publish only safe aggregates and enforce role is
   `)).rows;
   assert.ok(anonSequenceUsage.every((row) => row.allowed === false));
 
+  await db.close();
+});
+
+test("rating privacy migration fails closed on platform-owned public objects", async () => {
+  const db = await fixtureDatabase({ supabaseAdminPublicObject: true });
+  await db.exec(additiveMigration);
+  await assert.rejects(
+    db.exec(restrictiveMigration),
+    /Platform-owned objects must not exist in the public schema/i
+  );
+  await db.close();
+});
+
+test("rating privacy migration fails closed on public extensions", async () => {
+  const db = await fixtureDatabase({ publicExtension: true });
+  await db.exec(additiveMigration);
+  await assert.rejects(
+    db.exec(restrictiveMigration),
+    /Extensions must not be installed in the public schema/i
+  );
   await db.close();
 });

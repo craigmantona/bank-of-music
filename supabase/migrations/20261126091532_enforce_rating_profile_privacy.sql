@@ -211,6 +211,40 @@ revoke all on function public.set_public_top_albums_sharing(boolean)
 grant execute on function public.set_public_top_albums_sharing(boolean)
   to authenticated;
 
+-- Platform-owned objects must stay outside the exposed application schema.
+-- Fail closed if an extension or internal administrative object has been put
+-- in public, where its owner-specific defaults are outside this migration's
+-- control.
+do $$
+begin
+  if exists (
+    select 1
+    from pg_catalog.pg_extension extension_row
+    where extension_row.extnamespace = 'public'::regnamespace
+  ) then
+    raise exception 'Extensions must not be installed in the public schema';
+  end if;
+
+  if pg_catalog.to_regrole('supabase_admin') is not null and (
+    exists (
+      select 1
+      from pg_catalog.pg_class relation_row
+      where relation_row.relnamespace = 'public'::regnamespace
+        and relation_row.relowner = pg_catalog.to_regrole('supabase_admin')
+        and relation_row.relkind in ('r', 'p', 'v', 'm', 'f', 'S')
+    )
+    or exists (
+      select 1
+      from pg_catalog.pg_proc function_row
+      where function_row.pronamespace = 'public'::regnamespace
+        and function_row.proowner = pg_catalog.to_regrole('supabase_admin')
+    )
+  ) then
+    raise exception 'Platform-owned objects must not exist in the public schema';
+  end if;
+end;
+$$;
+
 -- Stop future objects from inheriting the legacy blanket Data API privileges.
 alter default privileges for role postgres in schema public
   revoke all on tables from anon, authenticated;
@@ -218,7 +252,7 @@ alter default privileges for role postgres in schema public
   revoke all on sequences from anon, authenticated;
 alter default privileges for role postgres in schema public
   revoke all on functions from anon, authenticated;
-alter default privileges for role postgres in schema public
+alter default privileges for role postgres
   revoke execute on functions from public;
 
 comment on table public.public_member_profiles is

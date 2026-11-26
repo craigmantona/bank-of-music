@@ -12,8 +12,13 @@ create schema if not exists private;
 revoke execute on all functions in schema private
   from public, anon, authenticated;
 grant execute on all functions in schema private to service_role;
+-- PostgreSQL's built-in PUBLIC function grant is global, so a schema-scoped
+-- default revoke cannot remove it. Make future functions opt-in everywhere;
+-- the explicit grants below remain the application contract.
+alter default privileges for role postgres
+  revoke execute on functions from public;
 alter default privileges for role postgres in schema private
-  revoke execute on functions from public, anon, authenticated;
+  revoke execute on functions from anon, authenticated;
 alter default privileges for role postgres in schema private
   grant execute on functions to service_role;
 
