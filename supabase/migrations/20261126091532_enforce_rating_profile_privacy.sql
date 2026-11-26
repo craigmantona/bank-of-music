@@ -206,6 +206,10 @@ grant execute on function private.set_historical_chart_entry_rating(bigint, smal
   to authenticated;
 grant execute on function private.get_public_profile_top_albums(uuid)
   to anon, authenticated, service_role;
+revoke all on function public.set_public_top_albums_sharing(boolean)
+  from public, anon, authenticated, service_role;
+grant execute on function public.set_public_top_albums_sharing(boolean)
+  to authenticated;
 
 -- Stop future objects from inheriting the legacy blanket Data API privileges.
 alter default privileges for role postgres in schema public
@@ -220,8 +224,8 @@ alter default privileges for role postgres in schema public
 comment on table public.public_member_profiles is
   'Persisted allowlist of profile fields intended for public member pages.';
 comment on table public.community_album_rating_summaries is
-  'Thresholded community album statistics; cohorts below three members are absent.';
+  'Privacy-safe community album statistics: three-member minimum, half-point average and banded count.';
 comment on table public.community_song_rating_summaries is
-  'Thresholded canonical-or-legacy song statistics with one contribution per member.';
+  'Privacy-safe canonical-or-legacy song statistics with one contribution per member.';
 
 commit;

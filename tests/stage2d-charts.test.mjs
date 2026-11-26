@@ -35,7 +35,7 @@ function loadChartsUI() {
 
 test("Stage 2D loads in the approved default chain", () => {
   assert.match(html, /get\("ui"\) !== "legacy"/);
-  assert.match(html, /bom-charts\.js\?v=3/);
+  assert.match(html, /bom-charts\.js\?v=4/);
   assert.match(html, /app\.js\?v=\d+&autocomplete=2&search-autosave=1&listening-ui=6/);
   assert.match(app, /isStageOnePresentation\(\) && window\.BOMChartsUI/);
 });
@@ -47,11 +47,13 @@ test("the direct Charts preview route opens Stage 2D after its asset loads", () 
   assert.match(app, /params\.get\("view"\) === "charts" && window\.BOMChartsUI/);
 });
 
-test("Charts retain the existing production views, ordering and limits", () => {
+test("Charts use privacy-safe projections and deterministic band-aware ordering", () => {
   const loadCharts = extract("async function loadCharts", "function buildStageOneChartsModel");
   assert.match(loadCharts, /Promise\.all\(\[/);
-  assert.match(loadCharts, /from\("album_rating_charts"\)[\s\S]*select\("item_id,item_type,title,artist,cover_art_url,average_rating,rating_count"\)[\s\S]*order\("average_rating", \{ ascending: false \}\)[\s\S]*order\("rating_count", \{ ascending: false \}\)[\s\S]*limit\(20\)/);
-  assert.match(loadCharts, /from\("song_rating_charts"\)[\s\S]*select\("item_id,item_type,title,artist,album_id,average_rating,rating_count"\)[\s\S]*order\("average_rating", \{ ascending: false \}\)[\s\S]*order\("rating_count", \{ ascending: false \}\)[\s\S]*limit\(20\)/);
+  assert.match(loadCharts, /from\("album_rating_charts"\)[\s\S]*select\("item_id,item_type,title,artist,cover_art_url,rounded_average,rating_count_band"\)[\s\S]*order\("rounded_average", \{ ascending: false \}\)[\s\S]*limit\(20\)/);
+  assert.match(loadCharts, /from\("song_rating_charts"\)[\s\S]*select\("item_id,item_type,title,artist,album_id,rounded_average,rating_count_band"\)[\s\S]*order\("rounded_average", \{ ascending: false \}\)[\s\S]*limit\(20\)/);
+  assert.match(app, /function rankCommunityChartRows[\s\S]*getCommunityRatingBandRank\(right\.rating_count_band\)/);
+  assert.doesNotMatch(loadCharts, /rating_count(?!_band)|average_rating/);
   assert.match(charts, /rows\.slice\(0, 10\)/);
   assert.doesNotMatch(charts, /supabaseClient|\.rpc\(|\bfetch\(/i);
 });
@@ -68,15 +70,15 @@ test("Charts show their skeleton before bounded parallel data loading", () => {
 test("Charts render scannable album and track rankings with useful context", () => {
   const ui = loadChartsUI();
   const model = {
-    albums: [{ id: 1, title: "A Very Long Album Title That Still Needs to Wrap Cleanly", artist: "The Artist", year: "1977", artworkUrl: "cover.jpg", averageRating: 9.4, ratingCount: 12 }],
-    tracks: [{ id: 2, title: "A Track", artist: "The Artist", albumTitle: "The Album", year: "1977", artworkUrl: "", averageRating: 9.7, ratingCount: 3 }]
+    albums: [{ id: 1, title: "A Very Long Album Title That Still Needs to Wrap Cleanly", artist: "The Artist", year: "1977", artworkUrl: "cover.jpg", averageRating: 9.5, ratingCountBand: "11+" }],
+    tracks: [{ id: 2, title: "A Track", artist: "The Artist", albumTitle: "The Album", year: "1977", artworkUrl: "", averageRating: 9.5, ratingCountBand: "3–5" }]
   };
   const albums = ui.render(model, "albums");
   assert.match(albums, /Top 10 Albums/);
   assert.match(albums, /A Very Long Album Title/);
   assert.match(albums, /The Artist · 1977/);
-  assert.match(albums, /9\.4/);
-  assert.match(albums, /12 community ratings/);
+  assert.match(albums, /9\.5/);
+  assert.match(albums, /11\+ community ratings/);
   assert.match(albums, /data-chart-type="album"/);
 
   const tracks = ui.render(model, "tracks");
@@ -137,7 +139,7 @@ test("Charts hydrate only matching recording context and chart-provided aggregat
     getCanonicalSongId: song => String(song?.canonical_song_id || ""),
     getCommunitySongRatingKey: song => song?.canonical_song_id ? `canonical:${song.canonical_song_id}` : `song:${Number(song?.id)}`,
     mergeCommunitySongRatingSummaries(summaryRows) {
-      summaryRows.forEach(row => communitySummaries.set(row.rating_key, { avg: Number(row.average_rating), count: Number(row.rating_count) }));
+      summaryRows.forEach(row => communitySummaries.set(row.rating_key, { avg: Number(row.rounded_average), band: row.rating_count_band }));
     },
     getConfirmedMusicBrainzRecordingId: song => song?.external_source === "musicbrainz" ? String(song.external_id || "") : "",
     mergeRowsById(existing, incoming) {
@@ -149,15 +151,15 @@ test("Charts hydrate only matching recording context and chart-provided aggregat
   vm.runInNewContext(extract("async function loadChartSongContext", "async function loadCharts"), context);
 
   await context.loadChartSongContext([
-    { item_id: 11, average_rating: 9, rating_count: 4 },
-    { item_id: 21, average_rating: 8, rating_count: 3 }
+    { item_id: 11, rounded_average: 9, rating_count_band: "3–5" },
+    { item_id: 21, rounded_average: 8, rating_count_band: "3–5" }
   ]);
 
   assert.deepEqual(context.allSongs.map(row => row.id).sort((a, b) => a - b), [11, 12, 21, 22]);
   assert.deepEqual(context.allAlbums.map(row => row.id).sort((a, b) => a - b), [1, 2, 3, 4]);
   assert.equal(context.allSongRatings.length, 0);
-  assert.equal(context.communitySongRatingSummariesByKey.get(`canonical:${canonicalId}`).count, 4);
-  assert.equal(context.communitySongRatingSummariesByKey.get("song:21").count, 3);
+  assert.equal(context.communitySongRatingSummariesByKey.get(`canonical:${canonicalId}`).band, "3–5");
+  assert.equal(context.communitySongRatingSummariesByKey.get("song:21").band, "3–5");
   assert.deepEqual(calls.filter(call => call.table === "songs").map(call => call.column), ["id", "canonical_song_id", "external_id"]);
   assert.deepEqual(calls.find(call => call.table === "albums")?.values, [4]);
   assert.equal(calls.some(call => call.table === "song_ratings"), false);
@@ -211,7 +213,7 @@ test("Charts do not hydrate conflicting raw recording ratings", async () => {
     getCanonicalSongId: () => "",
     getCommunitySongRatingKey: song => `song:${Number(song?.id)}`,
     mergeCommunitySongRatingSummaries(summaryRows) {
-      summaryRows.forEach(row => communitySummaries.set(row.rating_key, { avg: Number(row.average_rating), count: Number(row.rating_count) }));
+      summaryRows.forEach(row => communitySummaries.set(row.rating_key, { avg: Number(row.rounded_average), band: row.rating_count_band }));
     },
     getConfirmedMusicBrainzRecordingId: song => song?.external_source === "musicbrainz" ? String(song.external_id || "") : "",
     getSongRatingOccurrenceIds: () => [21, 22],
@@ -223,10 +225,10 @@ test("Charts do not hydrate conflicting raw recording ratings", async () => {
   };
   vm.runInNewContext(extract("async function loadChartSongContext", "async function loadCharts"), context);
 
-  await context.loadChartSongContext([{ item_id: 21, average_rating: 9, rating_count: 3 }]);
+  await context.loadChartSongContext([{ item_id: 21, rounded_average: 9, rating_count_band: "3–5" }]);
 
   assert.equal(context.allSongRatings.length, 0);
-  assert.deepEqual(JSON.parse(JSON.stringify(context.communitySongRatingSummariesByKey.get("song:21"))), { avg: 9, count: 3 });
+  assert.deepEqual(JSON.parse(JSON.stringify(context.communitySongRatingSummariesByKey.get("song:21"))), { avg: 9, band: "3–5" });
 });
 
 test("Charts preserve shared ratings and preferred recording occurrences", () => {
@@ -244,19 +246,21 @@ test("Charts preserve shared ratings and preferred recording occurrences", () =>
     getSongRatingIdentity: song => `canonical:${song.canonical_song_id}`,
     getPreferredSongOccurrence: songs => songs.find(song => song.id === 12),
     getSongAverage: () => ({ avg: 9, count: 2 }),
-    getAlbumArtworkUrl: album => album.cover_art_url || ""
+    getAlbumArtworkUrl: album => album.cover_art_url || "",
+    normaliseCommunityRatingCountBand: value => ["3–5", "6–10", "11+"].includes(value) ? value : "",
+    getCommunityRatingBandRank: value => value === "11+" ? 3 : value === "6–10" ? 2 : value === "3–5" ? 1 : 0
   };
   vm.runInNewContext(extract("function buildStageOneChartsModel", "function renderAlbumCharts"), context);
 
   const model = context.buildStageOneChartsModel([], [{
     item_id: 11, title: "The Track", artist: "The Artist", album_id: 1,
-    average_rating: 6, rating_count: 1
+    rounded_average: 6, rating_count_band: "3–5"
   }]);
 
   assert.equal(model.tracks[0].id, 12);
   assert.equal(model.tracks[0].albumTitle, "The Original Album");
   assert.equal(model.tracks[0].averageRating, 6);
-  assert.equal(model.tracks[0].ratingCount, 1);
+  assert.equal(model.tracks[0].ratingCountBand, "3–5");
 });
 
 test("Charts preserve existing item navigation and legacy rollback", () => {
@@ -264,7 +268,7 @@ test("Charts preserve existing item navigation and legacy rollback", () => {
   assert.match(app, /event\.target\.closest\("\.chart-row"\)/);
   assert.match(app, /if \(itemType === "album"\)[\s\S]*from\("albums"\)/);
   assert.match(app, /if \(itemType === "song"\)[\s\S]*from\("songs"\)/);
-  assert.match(app, /globalAlbumCharts\.innerHTML = `[\s\S]*renderChartRows\(albums \|\| \[\]\)/);
+  assert.match(app, /globalAlbumCharts\.innerHTML = `[\s\S]*renderChartRows\(rankedAlbums\)/);
 });
 
 test("Charts are namespaced, responsive and avoid legacy visual styling", () => {

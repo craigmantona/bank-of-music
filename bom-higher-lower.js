@@ -37,7 +37,7 @@
   }
   function card(item, side) {
     const revealed = state.answered;
-    return `<article class="bom-hl-card is-${side}">${artwork(item)}<div class="bom-hl-card-copy"><p>${state.mode === "songs" ? "Song" : "Album"}</p><h2>${escapeHtml(item.title)}</h2><span>${escapeHtml(item.artist)}</span><strong class="bom-hl-score${revealed ? " is-revealed" : ""}">${revealed ? `${item.rating.toFixed(1)} / 10` : "? / 10"}</strong>${revealed ? `<small>${item.ratingCount.toLocaleString()} independent rater${item.ratingCount === 1 ? "" : "s"}</small><button type="button" data-hl-rate="${side}">Rate on BOM →</button>` : ""}</div></article>`;
+    return `<article class="bom-hl-card is-${side}">${artwork(item)}<div class="bom-hl-card-copy"><p>${state.mode === "songs" ? "Song" : "Album"}</p><h2>${escapeHtml(item.title)}</h2><span>${escapeHtml(item.artist)}</span><strong class="bom-hl-score${revealed ? " is-revealed" : ""}">${revealed ? `${item.rating.toFixed(1)} / 10` : "? / 10"}</strong>${revealed ? `<small>${escapeHtml(item.ratingCountBand)} community ratings</small><button type="button" data-hl-rate="${side}">Rate on BOM →</button>` : ""}</div></article>`;
   }
   function render(message = "") {
     if (!root) return;
@@ -45,7 +45,7 @@
     root.innerHTML = `<main class="bom-hl" aria-labelledby="bomHlTitle"><header class="bom-hl-header"><button type="button" data-hl-close>← Discover</button><div><p>THE BANK OF MUSIC</p><h1 id="bomHlTitle">Higher or Lower</h1><span>Which has the higher community rating?</span></div><div class="bom-hl-stats"><span>Streak <strong>${state.streak}</strong></span><span>Best <strong>${state.best}</strong></span></div></header><div class="bom-hl-modes" role="group" aria-label="Game mode"><button type="button" data-hl-mode="songs" aria-pressed="${state.mode === "songs"}">Songs</button><button type="button" data-hl-mode="albums" aria-pressed="${state.mode === "albums"}">Albums</button></div>${pair ? `<section class="bom-hl-board">${card(pair.left, "left")}<div class="bom-hl-versus" aria-hidden="true">VS</div>${card(pair.right, "right")}</section><section class="bom-hl-actions" aria-live="polite">${state.answered ? `<p class="${message.startsWith("Correct") ? "is-win" : "is-loss"}">${escapeHtml(message)}</p><button type="button" data-hl-next>Next round →</button>` : `<p>Is <strong>${escapeHtml(pair.right.title)}</strong> rated higher or lower than <strong>${escapeHtml(pair.left.title)}</strong>?</p><div><button type="button" data-hl-guess="higher">↑ Higher</button><button type="button" data-hl-guess="lower">↓ Lower</button></div>`}</section>` : `<section class="bom-hl-empty"><h2>No more fair comparisons</h2><p>This session has used every eligible pairing. Switch mode or come back for another run.</p></section>`}<footer>Scores are frozen when each round is created · Minimum ${Number(config().minimumRaters) || 3} independent raters</footer></main>`;
   }
   function normalise(row) {
-    return { itemId: Number(row.item_id), title: row.title, artist: row.artist, artworkUrl: row.artwork_url, rating: Number(row.average_rating), ratingCount: Number(row.rating_count) };
+    return { itemId: Number(row.item_id), title: row.title, artist: row.artist, artworkUrl: row.artwork_url, rating: Number(row.rounded_average), ratingCountBand: String(row.rating_count_band || "") };
   }
   async function start(mode = state.mode) {
     state.mode = mode; state.streak = 0; state.answered = false; state.seen.clear(); loadBest();

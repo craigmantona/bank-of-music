@@ -42,8 +42,8 @@ function createRaceContext(ownerResponse) {
       id: 7,
       title: "Public album",
       discover_track_count: 2,
-      discover_average_rating: 8,
-      discover_rating_count: 3
+      discover_rounded_average: 8,
+      discover_rating_count_band: "3–5"
     }]
   });
   vm.runInContext(section("let currentUser = null;", "let missingArtistArtworkRows"), context);
@@ -54,6 +54,7 @@ function createRaceContext(ownerResponse) {
     let discoverAlbumStatsById = new Map();
     const mergedCommunityRows = [];
     function mergeCommunityAlbumRatingSummaries(rows) { mergedCommunityRows.push(...rows); }
+    function normaliseCommunityRatingCountBand(value) { return ["3–5", "6–10", "11+"].includes(value) ? value : ""; }
     function invalidatePrivateSessionState() {
       allAlbumRatings = [];
       discoverLoadPromise = null;
@@ -122,7 +123,8 @@ test("a delayed private profile response cannot replace the new account profile"
   };
   const context = vm.createContext({
     console,
-    supabaseClient: { from: () => query }
+    supabaseClient: { from: () => query },
+    document: { getElementById() { return null; } }
   });
   vm.runInContext(section("let currentUser = null;", "let missingArtistArtworkRows"), context);
   vm.runInContext(`

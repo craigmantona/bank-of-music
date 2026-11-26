@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import vm from "node:vm";
 
 const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
-const index = await readFile(new URL("../index.html", import.meta.url), "utf8");
+const [index, charts, ratings, search, discover] = await Promise.all([
+  readFile(new URL("../index.html", import.meta.url), "utf8"),
+  readFile(new URL("../bom-charts.js", import.meta.url), "utf8"),
+  readFile(new URL("../bom-ratings.js", import.meta.url), "utf8"),
+  readFile(new URL("../bom-search.js", import.meta.url), "utf8"),
+  readFile(new URL("../bom-discover.js", import.meta.url), "utf8")
+]);
 
 function section(start, end) {
   const from = app.indexOf(start);
@@ -118,6 +125,9 @@ test("community consumers use bounded privacy-safe summaries instead of raw hist
   assert.match(library, /fetchAllOwnerRows\("song_ratings"/);
   assert.match(library, /"community_album_rating_summaries"/);
   assert.match(library, /"community_song_rating_summaries"/);
+  assert.match(library, /"album_id,rounded_average,rating_count_band"/);
+  assert.match(library, /"rating_key,canonical_song_id,song_id,rounded_average,rating_count_band"/);
+  assert.doesNotMatch(library, /average_rating|rating_count(?!_band)/);
 });
 
 test("administrator raw counts remain explicitly guarded and isolated", () => {
@@ -146,17 +156,114 @@ test("public profiles expose only the safe projection and fixed top-ten RPC", ()
     assert.doesNotMatch(lookup, /birth_year|is_admin/);
   }
   assert.match(publicProfileBlock, /\.from\("profiles"\)[\s\S]*?\.eq\("id", sessionSnapshot\.userId\)/);
-  assert.match(publicProfileBlock, /\.select\("id, handle, member_number, created_at, is_admin, birth_year, is_founding_member"\)/);
+  assert.match(publicProfileBlock, /\.select\("id, handle, member_number, created_at, is_admin, birth_year, is_founding_member, public_top_albums_enabled"\)/);
   assert.doesNotMatch(publicProfileBlock, /avatar_url|\bbio\b/);
   assert.match(renderProfile, /rpc\("get_public_profile_top_albums", \{\s*p_profile_id: profile\.id/);
   assert.doesNotMatch(renderProfile, /from\("ratings"\)|birth_year|is_admin/);
-  assert.match(renderProfile, /Public profiles show up to 10 top-rated albums and their scores/);
-  assert.match(app, /Your public profile shows up to 10 top-rated albums and their scores; your other ratings stay private/);
+  assert.match(renderProfile, /This member has not shared a public top ten/);
+  assert.match(renderProfile, /Top-ten album sharing is optional and private by default/);
+  assert.match(app, /Your average and complete rating history remain visible only to you/);
+  assert.match(app, /Top-ten album sharing is private by default and currently off/);
   assert.match(fallback, /currentUser\?\.id/);
   assert.match(fallback, /replace\(\/\[\^a-f0-9\]\/gi, ""\)\.slice\(0, 16\)/);
   assert.match(fallback, /return `bom_\$\{stableId \|\| "member"\}`/);
   assert.doesNotMatch(fallback, /email/);
   assert.doesNotMatch(fallback, /@|split\(|domain/);
+});
+
+test("top-ten album sharing is an owner-only, private-by-default setting", () => {
+  const updateSharing = section("async function updatePublicTopAlbumsSharing", "function getUserDisplayName");
+
+  assert.match(index, /id="publicTopAlbumsToggle"[^>]*role="switch"/);
+  assert.match(index, /Share my top-ten albums/);
+  assert.match(index, /Off by default/);
+  assert.match(index, /Your complete personal ratings and progress always remain visible to you/);
+  assert.match(app, /public_top_albums_enabled === true/);
+  assert.match(updateSharing, /rpc\("set_public_top_albums_sharing", \{\s*p_enabled: enabled === true/);
+  assert.doesNotMatch(updateSharing, /\.from\("profiles"\)|\.update\(/);
+  assert.match(updateSharing, /typeof data !== "boolean"/);
+  assert.match(updateSharing, /public_top_albums_enabled: data/);
+  assert.match(updateSharing, /isPrivateSessionCurrent\(sessionSnapshot\)/);
+  assert.match(updateSharing, /previous setting is unchanged/);
+  assert.match(app, /function getTopRatedAlbumsForCurrentUser[\s\S]*allAlbumRatings[\s\S]*row\.user_id === currentUser\.id/);
+});
+
+test("top-ten sharing updates only local owner state after an authenticated RPC succeeds", async () => {
+  const source = section("function syncPublicTopAlbumsSharingControls", "function getUserDisplayName");
+  const calls = [];
+  const toggle = { checked: false, disabled: false, addEventListener() {} };
+  const status = { textContent: "" };
+  const context = { calls, toggle, status };
+  vm.runInNewContext(`
+    let currentUser = { id: "owner" };
+    let currentProfile = { id: "owner", handle: "listener", public_top_albums_enabled: false };
+    let privateSessionGeneration = 1;
+    const document = { getElementById(id) { return id === "publicTopAlbumsToggle" ? context.toggle : id === "publicTopAlbumsMessage" ? context.status : null; } };
+    const supabaseClient = { async rpc(name, args) { context.calls.push([name, args]); return { data: true, error: null }; } };
+    const profileModal = null;
+    function capturePrivateSession() { return { userId: currentUser.id, generation: privateSessionGeneration }; }
+    function isPrivateSessionCurrent(snapshot) { return snapshot.userId === currentUser.id && snapshot.generation === privateSessionGeneration; }
+    function setMessage(element, message) { if (element) element.textContent = message; }
+    function renderProfileModalContent() {}
+    ${source}
+    context.update = updatePublicTopAlbumsSharing;
+    context.profile = () => ({ ...currentProfile });
+  `, { context, console });
+
+  assert.equal(await context.update(true), true);
+  assert.equal(JSON.stringify(calls), JSON.stringify([["set_public_top_albums_sharing", { p_enabled: true }]]));
+  assert.equal(JSON.stringify(context.profile()), JSON.stringify({ id: "owner", handle: "listener", public_top_albums_enabled: true }));
+  assert.equal(toggle.checked, true);
+  assert.equal(toggle.disabled, false);
+  assert.match(status.textContent, /Sharing is on/);
+});
+
+test("a failed top-ten sharing update restores the previous private setting", async () => {
+  const source = section("function syncPublicTopAlbumsSharingControls", "function getUserDisplayName");
+  const toggle = { checked: true, disabled: false, addEventListener() {} };
+  const status = { textContent: "" };
+  const context = { toggle, status };
+  vm.runInNewContext(`
+    let currentUser = { id: "owner" };
+    let currentProfile = { id: "owner", handle: "listener", public_top_albums_enabled: false };
+    const document = { getElementById(id) { return id === "publicTopAlbumsToggle" ? context.toggle : id === "publicTopAlbumsMessage" ? context.status : null; } };
+    const supabaseClient = { async rpc() { return { data: null, error: new Error("denied") }; } };
+    const profileModal = null;
+    function capturePrivateSession() { return { userId: currentUser.id, generation: 1 }; }
+    function isPrivateSessionCurrent(snapshot) { return snapshot.userId === currentUser.id && snapshot.generation === 1; }
+    function setMessage(element, message) { if (element) element.textContent = message; }
+    function renderProfileModalContent() {}
+    ${source}
+    context.update = updatePublicTopAlbumsSharing;
+    context.profile = () => ({ ...currentProfile });
+  `, { context, console: { error() {} }, Error });
+
+  assert.equal(await context.update(true), false);
+  assert.equal(context.profile().public_top_albums_enabled, false);
+  assert.equal(toggle.checked, false);
+  assert.equal(toggle.disabled, false);
+  assert.match(status.textContent, /previous setting is unchanged/);
+});
+
+test("public community consumers render only rounded scores and count bands", () => {
+  const publicSources = [
+    section("async function loadCharts", "function buildStageOneChartsModel"),
+    section("async function getGlobalTop100TracksForSpotify", "function getSpotifyMatchCacheKey"),
+    section("function mapLocalCatalogueSearchRows", "async function searchLocalCatalogue"),
+    charts,
+    ratings,
+    search,
+    discover
+  ].join("\n");
+
+  assert.match(publicSources, /rounded_average/);
+  assert.match(publicSources, /rating_count_band|countBand/);
+  assert.doesNotMatch(publicSources, /\baverage_rating\b|\brating_count\b/);
+  assert.match(charts, /Rounded to the nearest 0\.5 · counts shown in bands/);
+  assert.match(ratings, /3 ratings needed/);
+  assert.match(discover, /Awaiting 3 community ratings/);
+  assert.match(app, /Awaiting 3 community ratings for this artist's songs/);
+  assert.match(app, /Awaiting 3 community ratings for this artist's albums/);
 });
 
 test("public profile links preserve existing dotted and 24-character handles", () => {
@@ -191,6 +298,6 @@ test("Discover startup adds no aggregate request fan-out", () => {
 });
 
 test("the secure frontend transition has a fresh production cache key", () => {
-  assert.match(index, /<script src="app\.js\?v=199&/);
-  assert.doesNotMatch(index, /<script src="app\.js\?v=198&/);
+  assert.match(index, /<script src="app\.js\?v=200&/);
+  assert.doesNotMatch(index, /<script src="app\.js\?v=199&/);
 });

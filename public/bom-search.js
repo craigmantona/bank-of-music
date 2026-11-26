@@ -14,8 +14,8 @@
     if (group === "artists") return "";
     const value = Number(item.community?.average);
     if (!Number.isFinite(value)) return item.communityEligible === false ? "" : '<span class="bom-v1-search-score is-empty" title="Community score appears after 3 members rate this">Awaiting 3 ratings</span>';
-    const count = Number(item.community?.count || 0);
-    return `<span class="bom-v1-search-score"${count ? ` title="${value.toFixed(1)} out of 10 from ${count.toLocaleString()} community rating${count === 1 ? "" : "s"}"` : ""}><strong>${value.toFixed(1)}</strong><span>/ 10</span></span>`;
+    const countBand = String(item.community?.countBand || "");
+    return `<span class="bom-v1-search-score"${countBand ? ` title="${value.toFixed(1)} out of 10 from ${escapeHtml(countBand)} community ratings"` : ""}><strong>${value.toFixed(1)}</strong><span>/ 10${countBand ? ` · ${escapeHtml(countBand)} ratings` : ""}</span></span>`;
   }
 
   function result(item, group, hidden) {

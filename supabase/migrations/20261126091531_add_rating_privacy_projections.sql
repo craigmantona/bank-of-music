@@ -31,8 +31,13 @@ create index if not exists song_ratings_canonical_user_aggregate_idx
 
 create table public.community_album_rating_summaries (
   album_id bigint primary key references public.albums(id) on delete cascade,
-  average_rating numeric not null check (average_rating between 0 and 10),
-  rating_count bigint not null check (rating_count >= 3)
+  rounded_average numeric not null check (
+    rounded_average between 0 and 10
+    and rounded_average * 2 = trunc(rounded_average * 2)
+  ),
+  rating_count_band text not null check (
+    rating_count_band in ('3–5', '6–10', '11+')
+  )
 );
 
 create table public.community_song_rating_summaries (
@@ -41,8 +46,13 @@ create table public.community_song_rating_summaries (
   ),
   canonical_song_id uuid references public.canonical_recordings(id) on delete cascade,
   song_id bigint references public.songs(id) on delete cascade,
-  average_rating numeric not null check (average_rating between 0 and 10),
-  rating_count bigint not null check (rating_count >= 3),
+  rounded_average numeric not null check (
+    rounded_average between 0 and 10
+    and rounded_average * 2 = trunc(rounded_average * 2)
+  ),
+  rating_count_band text not null check (
+    rating_count_band in ('3–5', '6–10', '11+')
+  ),
   constraint song_rating_community_summary_identity_check check (
     (canonical_song_id is not null and song_id is null)
     or (canonical_song_id is null and song_id is not null)
@@ -59,8 +69,13 @@ create index community_song_rating_summaries_song_idx
 create table public.community_historical_chart_rating_summaries (
   chart_entry_id bigint primary key
     references public.quick_rate_collection_tracks(id) on delete cascade,
-  average_rating numeric not null check (average_rating between 0 and 10),
-  rating_count bigint not null check (rating_count >= 3)
+  rounded_average numeric not null check (
+    rounded_average between 0 and 10
+    and rounded_average * 2 = trunc(rounded_average * 2)
+  ),
+  rating_count_band text not null check (
+    rating_count_band in ('3–5', '6–10', '11+')
+  )
 );
 
 alter table public.community_album_rating_summaries enable row level security;
@@ -130,12 +145,16 @@ begin
   );
 
   insert into public.community_album_rating_summaries (
-    album_id, average_rating, rating_count
+    album_id, rounded_average, rating_count_band
   )
   select
     p_album_id,
-    round(avg(effective.rating)::numeric, 1),
-    count(*)::bigint
+    round(avg(effective.rating)::numeric * 2) / 2,
+    case
+      when count(*) <= 5 then '3–5'
+      when count(*) <= 10 then '6–10'
+      else '11+'
+    end
   from (
     select distinct on (rating_row.user_id) rating_row.rating
     from public.ratings rating_row
@@ -144,8 +163,8 @@ begin
   ) effective
   having count(*) >= 3
   on conflict (album_id) do update set
-    average_rating = excluded.average_rating,
-    rating_count = excluded.rating_count;
+    rounded_average = excluded.rounded_average,
+    rating_count_band = excluded.rating_count_band;
 
   if not found then
     delete from public.community_album_rating_summaries
@@ -181,7 +200,8 @@ begin
   );
 
   insert into public.community_song_rating_summaries (
-    rating_key, canonical_song_id, song_id, average_rating, rating_count
+    rating_key, canonical_song_id, song_id,
+    rounded_average, rating_count_band
   )
   with candidates as (
     select
@@ -211,15 +231,19 @@ begin
     p_identity_key,
     v_canonical_song_id,
     v_song_id,
-    round(avg(effective.rating)::numeric, 1),
-    count(*)::bigint
+    round(avg(effective.rating)::numeric * 2) / 2,
+    case
+      when count(*) <= 5 then '3–5'
+      when count(*) <= 10 then '6–10'
+      else '11+'
+    end
   from effective
   having count(*) >= 3
   on conflict (rating_key) do update set
     canonical_song_id = excluded.canonical_song_id,
     song_id = excluded.song_id,
-    average_rating = excluded.average_rating,
-    rating_count = excluded.rating_count;
+    rounded_average = excluded.rounded_average,
+    rating_count_band = excluded.rating_count_band;
 
   if not found then
     delete from public.community_song_rating_summaries
@@ -243,18 +267,22 @@ begin
   );
 
   insert into public.community_historical_chart_rating_summaries (
-    chart_entry_id, average_rating, rating_count
+    chart_entry_id, rounded_average, rating_count_band
   )
   select
     p_chart_entry_id,
-    round(avg(rating_row.rating)::numeric, 1),
-    count(distinct rating_row.user_id)::bigint
+    round(avg(rating_row.rating)::numeric * 2) / 2,
+    case
+      when count(distinct rating_row.user_id) <= 5 then '3–5'
+      when count(distinct rating_row.user_id) <= 10 then '6–10'
+      else '11+'
+    end
   from public.historical_chart_entry_ratings rating_row
   where rating_row.chart_entry_id = p_chart_entry_id
   having count(distinct rating_row.user_id) >= 3
   on conflict (chart_entry_id) do update set
-    average_rating = excluded.average_rating,
-    rating_count = excluded.rating_count;
+    rounded_average = excluded.rounded_average,
+    rating_count_band = excluded.rating_count_band;
 
   if not found then
     delete from public.community_historical_chart_rating_summaries
@@ -401,12 +429,16 @@ in share row exclusive mode;
 
 -- Seed the persisted summaries from existing rows without rewriting any rating.
 insert into public.community_album_rating_summaries (
-  album_id, average_rating, rating_count
+  album_id, rounded_average, rating_count_band
 )
 select
   effective.album_id,
-  round(avg(effective.rating)::numeric, 1),
-  count(*)::bigint
+  round(avg(effective.rating)::numeric * 2) / 2,
+  case
+    when count(*) <= 5 then '3–5'
+    when count(*) <= 10 then '6–10'
+    else '11+'
+  end
 from (
   select distinct on (rating_row.album_id, rating_row.user_id)
     rating_row.album_id, rating_row.user_id, rating_row.rating
@@ -419,7 +451,8 @@ group by effective.album_id
 having count(*) >= 3;
 
 insert into public.community_song_rating_summaries (
-  rating_key, canonical_song_id, song_id, average_rating, rating_count
+  rating_key, canonical_song_id, song_id,
+  rounded_average, rating_count_band
 )
 with candidates as (
   select
@@ -455,20 +488,28 @@ select
   ),
   effective.canonical_song_id,
   effective.song_id,
-  round(avg(effective.rating)::numeric, 1),
-  count(*)::bigint
+  round(avg(effective.rating)::numeric * 2) / 2,
+  case
+    when count(*) <= 5 then '3–5'
+    when count(*) <= 10 then '6–10'
+    else '11+'
+  end
 from effective
 where effective.canonical_song_id is not null or effective.song_id is not null
 group by effective.canonical_song_id, effective.song_id
 having count(*) >= 3;
 
 insert into public.community_historical_chart_rating_summaries (
-  chart_entry_id, average_rating, rating_count
+  chart_entry_id, rounded_average, rating_count_band
 )
 select
   rating_row.chart_entry_id,
-  round(avg(rating_row.rating)::numeric, 1),
-  count(distinct rating_row.user_id)::bigint
+  round(avg(rating_row.rating)::numeric * 2) / 2,
+  case
+    when count(distinct rating_row.user_id) <= 5 then '3–5'
+    when count(distinct rating_row.user_id) <= 10 then '6–10'
+    else '11+'
+  end
 from public.historical_chart_entry_ratings rating_row
 group by rating_row.chart_entry_id
 having count(distinct rating_row.user_id) >= 3;
@@ -536,7 +577,8 @@ grant select on table public.my_song_ratings
 grant select on table public.my_historical_chart_entry_ratings
   to authenticated, service_role;
 
-create or replace view public.album_rating_charts
+drop view if exists public.album_rating_charts;
+create view public.album_rating_charts
 with (security_invoker = true, security_barrier = true)
 as
 select
@@ -545,12 +587,13 @@ select
   album.title,
   album.artist,
   album.cover_art_url,
-  community.average_rating,
-  community.rating_count
+  community.rounded_average,
+  community.rating_count_band
 from public.community_album_rating_summaries community
 join public.albums album on album.id = community.album_id;
 
-create or replace view public.song_rating_charts
+drop view if exists public.song_rating_charts;
+create view public.song_rating_charts
 with (security_invoker = true, security_barrier = true)
 as
 select
@@ -559,8 +602,8 @@ select
   song.title,
   song.artist,
   song.album_id,
-  community.average_rating,
-  community.rating_count
+  community.rounded_average,
+  community.rating_count_band
 from public.community_song_rating_summaries community
 join public.songs song on
   (community.canonical_song_id is not null and
@@ -568,7 +611,8 @@ join public.songs song on
   or
   (community.canonical_song_id is null and song.id = community.song_id);
 
-create or replace view public.discover_album_catalogue
+drop view if exists public.discover_album_catalogue;
+create view public.discover_album_catalogue
 with (security_invoker = true)
 as
 select
@@ -582,8 +626,8 @@ select
   album.cover_art_url,
   album.is_deleted,
   coalesce(track_counts.track_count, 0)::integer as discover_track_count,
-  community.average_rating as discover_average_rating,
-  coalesce(community.rating_count, 0)::integer as discover_rating_count
+  community.rounded_average as discover_rounded_average,
+  community.rating_count_band as discover_rating_count_band
 from public.albums album
 left join (
   select song.album_id, count(*)::integer as track_count
@@ -605,6 +649,90 @@ grant select on table public.song_rating_charts
   to anon, authenticated, service_role;
 grant select on table public.discover_album_catalogue
   to anon, authenticated, service_role;
+
+alter table public.profiles
+  add column if not exists public_top_albums_enabled boolean
+  not null default false;
+
+comment on column public.profiles.public_top_albums_enabled is
+  'Owner-controlled opt-in for publishing up to ten top-rated albums.';
+
+create or replace function public.set_public_top_albums_sharing(
+  p_enabled boolean
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_user_id uuid := (select auth.uid());
+begin
+  if v_user_id is null then
+    raise exception 'Authentication required' using errcode = '42501';
+  end if;
+  if p_enabled is null then
+    raise exception 'Sharing preference is required' using errcode = '22004';
+  end if;
+
+  update public.profiles profile
+  set public_top_albums_enabled = p_enabled
+  where profile.id = v_user_id;
+
+  if not found then
+    raise exception 'Member profile not found' using errcode = 'P0002';
+  end if;
+  return p_enabled;
+end;
+$$;
+
+revoke all on function public.set_public_top_albums_sharing(boolean)
+  from public, anon, authenticated, service_role;
+grant execute on function public.set_public_top_albums_sharing(boolean)
+  to authenticated;
+
+-- The owner-only RPC is the sole application path for changing this flag.
+-- Keep the guard at the table boundary because service_role bypasses RLS and
+-- administrators retain narrowly scoped access to other profile settings.
+create or replace function private.guard_public_top_albums_sharing()
+returns trigger
+language plpgsql
+security invoker
+set search_path = ''
+as $$
+declare
+  v_preference_function_owner name;
+begin
+  if (
+    tg_op = 'INSERT' and new.public_top_albums_enabled is true
+  ) or (
+    tg_op = 'UPDATE' and
+    new.public_top_albums_enabled is distinct from
+      old.public_top_albums_enabled
+  ) then
+    select role.rolname
+    into v_preference_function_owner
+    from pg_catalog.pg_proc procedure
+    join pg_catalog.pg_roles role on role.oid = procedure.proowner
+    where procedure.oid =
+      'public.set_public_top_albums_sharing(boolean)'::regprocedure;
+
+    if current_user is distinct from v_preference_function_owner then
+      raise exception 'Sharing preference can only be changed by its owner'
+        using errcode = '42501';
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+revoke all on function private.guard_public_top_albums_sharing()
+  from public, anon, authenticated, service_role;
+
+drop trigger if exists guard_public_top_albums_sharing on public.profiles;
+create trigger guard_public_top_albums_sharing
+before insert or update on public.profiles
+for each row execute function private.guard_public_top_albums_sharing();
 
 create table public.public_member_profiles (
   id uuid primary key references public.profiles(id) on delete cascade,
@@ -812,7 +940,10 @@ as $$
     and rating_row.user_id = p_profile_id
     and rating_row.album_id is not null
     and exists (
-      select 1 from public.profiles profile where profile.id = p_profile_id
+      select 1
+      from public.profiles profile
+      where profile.id = p_profile_id
+        and profile.public_top_albums_enabled is true
     )
   order by rating_row.rating desc, rating_row.album_id
   limit 10;
@@ -845,7 +976,8 @@ grant execute on function private.get_public_profile_top_albums(uuid)
 grant execute on function public.get_public_profile_top_albums(uuid)
   to anon, authenticated, service_role;
 
-create or replace function public.get_global_top_tracks(
+drop function if exists public.get_global_top_tracks(integer);
+create function public.get_global_top_tracks(
   p_limit integer default 100
 )
 returns table (
@@ -856,8 +988,8 @@ returns table (
   album_id bigint,
   album_title text,
   spotify_track_id text,
-  average_rating numeric,
-  rating_count bigint
+  rounded_average numeric,
+  rating_count_band text
 )
 language sql
 stable
@@ -878,8 +1010,8 @@ as $$
         nullif(trim(occurrence.spotify_track_id), ''),
         nullif(trim(recording.preferred_spotify_track_id), '')
       ) as spotify_track_id,
-      community.average_rating,
-      community.rating_count,
+      community.rounded_average,
+      community.rating_count_band,
       community.rating_key
     from public.community_song_rating_summaries community
     join lateral (
@@ -920,12 +1052,13 @@ as $$
     selected.album_id,
     selected.album_title,
     selected.spotify_track_id,
-    selected.average_rating,
-    selected.rating_count
+    selected.rounded_average,
+    selected.rating_count_band
   from selected
   order by
-    selected.average_rating desc,
-    selected.rating_count desc,
+    selected.rounded_average desc,
+    case selected.rating_count_band
+      when '11+' then 3 when '6–10' then 2 else 1 end desc,
     selected.artist,
     selected.title,
     selected.song_id
@@ -937,7 +1070,10 @@ revoke all on function public.get_global_top_tracks(integer)
 grant execute on function public.get_global_top_tracks(integer)
   to anon, authenticated, service_role;
 
-create or replace function public.get_bom_higher_lower_pool(
+drop function if exists public.get_bom_higher_lower_pool(
+  text, integer, integer, text
+);
+create function public.get_bom_higher_lower_pool(
   p_mode text,
   p_min_raters integer default 3,
   p_limit integer default 60,
@@ -948,8 +1084,8 @@ returns table (
   title text,
   artist text,
   artwork_url text,
-  average_rating numeric,
-  rating_count bigint
+  rounded_average numeric,
+  rating_count_band text
 )
 language plpgsql
 stable
@@ -972,11 +1108,13 @@ begin
         chart.title,
         chart.artist,
         chart.cover_art_url,
-        chart.average_rating,
-        chart.rating_count
+        chart.rounded_average,
+        chart.rating_count_band
       from public.album_rating_charts chart
       join public.albums album on album.id = chart.item_id
-      where chart.rating_count >= p_min_raters
+      where case chart.rating_count_band
+          when '3–5' then 3 when '6–10' then 6 else 11 end
+        >= p_min_raters
         and coalesce(album.is_deleted, false) = false
         and nullif(trim(chart.cover_art_url), '') is not null
       order by md5(chart.item_id::text || ':' || p_seed)
@@ -988,8 +1126,8 @@ begin
         occurrence.title,
         occurrence.artist,
         album.cover_art_url,
-        community.average_rating,
-        community.rating_count
+        community.rounded_average,
+        community.rating_count_band
       from public.community_song_rating_summaries community
       join lateral (
         select candidate.*
@@ -1017,7 +1155,9 @@ begin
       ) occurrence on true
       left join public.albums album
         on album.id = occurrence.album_id and album.is_deleted is not true
-      where community.rating_count >= p_min_raters
+      where case community.rating_count_band
+          when '3–5' then 3 when '6–10' then 6 else 11 end
+        >= p_min_raters
         and nullif(trim(album.cover_art_url), '') is not null
       order by md5(community.rating_key || ':' || p_seed)
       limit p_limit;
@@ -1034,13 +1174,320 @@ grant execute on function public.get_bom_higher_lower_pool(
   text, integer, integer, text
 ) to service_role;
 
-create or replace function public.get_historical_chart_entry_rating_summaries(
+-- Keep the preview and future game contracts privacy-safe. Existing question
+-- rows remain intact, while every value returned to a caller is rounded or
+-- banded at the same boundary as the community projections.
+drop function if exists public.get_bom_daily_challenge(text);
+create function public.get_bom_daily_challenge(p_mode text)
+returns table (
+  challenge_date date, "position" smallint,
+  left_item_id bigint, left_title text, left_artist text,
+  left_artwork_url text, left_rounded_average numeric,
+  left_rating_count_band text,
+  right_item_id bigint, right_title text, right_artist text,
+  right_artwork_url text, right_rounded_average numeric,
+  right_rating_count_band text
+)
+language plpgsql
+volatile
+security definer
+set search_path = ''
+as $$
+declare
+  london_date date := (now() at time zone 'Europe/London')::date;
+begin
+  if p_mode not in ('songs', 'albums') then
+    raise exception 'Unsupported Daily BOM mode' using errcode = '22023';
+  end if;
+
+  perform pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtext('bom-daily:' || london_date::text || ':' || p_mode)
+  );
+
+  if not exists (
+    select 1 from public.bom_daily_challenge_questions question
+    where question.challenge_date = london_date and question.mode = p_mode
+  ) then
+    with pool as materialized (
+      select *
+      from public.get_bom_higher_lower_pool(
+        p_mode, 3, 100, london_date::text || ':' || p_mode
+      )
+    ), candidates as (
+      select
+        row_number() over (
+          order by md5(
+            london_date::text || ':' || p_mode || ':' ||
+            left_item.item_id || ':' || right_item.item_id
+          )
+        ) as position,
+        left_item.item_id as left_item_id,
+        left_item.title as left_title,
+        left_item.artist as left_artist,
+        left_item.artwork_url as left_artwork_url,
+        left_item.rounded_average as left_average_rating,
+        case left_item.rating_count_band
+          when '3–5' then 3 when '6–10' then 6 else 11
+        end::bigint as left_rating_count,
+        right_item.item_id as right_item_id,
+        right_item.title as right_title,
+        right_item.artist as right_artist,
+        right_item.artwork_url as right_artwork_url,
+        right_item.rounded_average as right_average_rating,
+        case right_item.rating_count_band
+          when '3–5' then 3 when '6–10' then 6 else 11
+        end::bigint as right_rating_count
+      from pool left_item
+      join pool right_item on left_item.item_id < right_item.item_id
+      where abs(
+        left_item.rounded_average - right_item.rounded_average
+      ) >= 0.5
+    ), selected as (
+      select * from candidates order by position limit 10
+    )
+    insert into public.bom_daily_challenge_questions (
+      challenge_date, mode, position,
+      left_item_id, left_title, left_artist, left_artwork_url,
+      left_average_rating, left_rating_count,
+      right_item_id, right_title, right_artist, right_artwork_url,
+      right_average_rating, right_rating_count
+    )
+    select
+      london_date, p_mode, selected.position::smallint,
+      selected.left_item_id, selected.left_title, selected.left_artist,
+      selected.left_artwork_url, selected.left_average_rating,
+      selected.left_rating_count,
+      selected.right_item_id, selected.right_title, selected.right_artist,
+      selected.right_artwork_url, selected.right_average_rating,
+      selected.right_rating_count
+    from selected
+    where (select count(*) from selected) = 10;
+  end if;
+
+  return query
+  select
+    question.challenge_date,
+    question.position,
+    question.left_item_id,
+    question.left_title,
+    question.left_artist,
+    question.left_artwork_url,
+    round(question.left_average_rating * 2) / 2,
+    case
+      when question.left_rating_count <= 5 then '3–5'
+      when question.left_rating_count <= 10 then '6–10'
+      else '11+'
+    end,
+    question.right_item_id,
+    question.right_title,
+    question.right_artist,
+    question.right_artwork_url,
+    round(question.right_average_rating * 2) / 2,
+    case
+      when question.right_rating_count <= 5 then '3–5'
+      when question.right_rating_count <= 10 then '6–10'
+      else '11+'
+    end
+  from public.bom_daily_challenge_questions question
+  where question.challenge_date = london_date and question.mode = p_mode
+  order by question.position;
+end;
+$$;
+
+revoke all on function public.get_bom_daily_challenge(text)
+  from public, anon, authenticated, service_role;
+grant execute on function public.get_bom_daily_challenge(text) to service_role;
+
+create or replace function public.get_bom_game_readiness()
+returns table (
+  mode text, eligible_items bigint, eligible_pairs bigint,
+  classic_ready boolean, quickfire_ready boolean, daily_ready boolean
+)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  with modes(mode) as (
+    values ('songs'::text), ('albums'::text)
+  ), pools as (
+    select modes.mode, pool.item_id, pool.rounded_average
+    from modes
+    cross join lateral public.get_bom_higher_lower_pool(
+      modes.mode, 3, 100, 'readiness'
+    ) pool
+  ), counts as (
+    select
+      first_item.mode,
+      count(distinct first_item.item_id) as items,
+      count(*) filter (
+        where first_item.item_id < second_item.item_id
+          and abs(
+            first_item.rounded_average - second_item.rounded_average
+          ) >= 0.5
+      ) as pairs
+    from pools first_item
+    left join pools second_item on second_item.mode = first_item.mode
+    group by first_item.mode
+  )
+  select
+    modes.mode,
+    coalesce(counts.items, 0),
+    coalesce(counts.pairs, 0),
+    coalesce(counts.pairs, 0) >= 1,
+    coalesce(counts.pairs, 0) >= 10,
+    coalesce(counts.pairs, 0) >= 10
+  from modes
+  left join counts using (mode);
+$$;
+
+revoke all on function public.get_bom_game_readiness()
+  from public, anon, authenticated, service_role;
+grant execute on function public.get_bom_game_readiness() to service_role;
+
+drop function if exists public.get_bom_admin_game_preview_pool(text, text);
+create function public.get_bom_admin_game_preview_pool(
+  p_mode text,
+  p_seed text default 'preview'
+)
+returns table (
+  item_id bigint, title text, artist text, artwork_url text,
+  rounded_average numeric, rating_count_band text, simulated boolean
+)
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_real_count integer;
+begin
+  if (select auth.uid()) is null or not exists (
+    select 1
+    from public.profiles profile
+    where profile.id = (select auth.uid()) and profile.is_admin is true
+  ) then
+    raise exception 'Game preview requires administrator access'
+      using errcode = '42501';
+  end if;
+  if p_mode not in ('songs', 'albums') then
+    raise exception 'Unsupported game preview mode' using errcode = '22023';
+  end if;
+
+  select count(*) into v_real_count
+  from public.get_bom_higher_lower_pool(p_mode, 3, 60, p_seed);
+
+  if v_real_count >= 12 then
+    return query
+    select
+      pool.item_id, pool.title, pool.artist, pool.artwork_url,
+      pool.rounded_average, pool.rating_count_band, false
+    from public.get_bom_higher_lower_pool(p_mode, 3, 60, p_seed) pool;
+  elsif p_mode = 'albums' then
+    return query
+    with simulated as (
+      select
+        album.id,
+        album.title,
+        album.artist,
+        coalesce(album.custom_cover, album.cover_art_url) as artwork_url,
+        (6 + (
+          abs(pg_catalog.hashtext(p_seed || ':album:' || album.id::text)::bigint)
+          % 40
+        ) / 10.0)::numeric as raw_average,
+        (3 + abs(
+          pg_catalog.hashtext('raters:' || album.id::text)::bigint
+        ) % 28)::bigint as raw_count
+      from public.albums album
+      where coalesce(album.is_deleted, false) = false
+        and nullif(
+          trim(coalesce(album.custom_cover, album.cover_art_url)), ''
+        ) is not null
+      order by md5(p_seed || ':album:' || album.id::text)
+      limit 40
+    )
+    select
+      simulated.id,
+      simulated.title,
+      simulated.artist,
+      simulated.artwork_url,
+      round(simulated.raw_average * 2) / 2,
+      case
+        when simulated.raw_count <= 5 then '3–5'
+        when simulated.raw_count <= 10 then '6–10'
+        else '11+'
+      end,
+      true
+    from simulated;
+  else
+    return query
+    with identities as (
+      select
+        coalesce(
+          song.canonical_song_id::text, 'song:' || song.id::text
+        ) as identity_key,
+        min(song.id) as item_id,
+        min(song.title) as title,
+        min(song.artist) as artist,
+        min(song.album_id) as album_id
+      from public.songs song
+      where coalesce(song.is_deleted, false) = false
+      group by coalesce(
+        song.canonical_song_id::text, 'song:' || song.id::text
+      )
+    ), simulated as (
+      select
+        identity.item_id,
+        identity.title,
+        identity.artist,
+        coalesce(album.custom_cover, album.cover_art_url) as artwork_url,
+        (6 + (
+          abs(pg_catalog.hashtext(
+            p_seed || ':song:' || identity.identity_key
+          )::bigint) % 40
+        ) / 10.0)::numeric as raw_average,
+        (3 + abs(pg_catalog.hashtext(
+          'raters:' || identity.identity_key
+        )::bigint) % 28)::bigint as raw_count,
+        identity.identity_key
+      from identities identity
+      join public.albums album on album.id = identity.album_id
+      where nullif(
+        trim(coalesce(album.custom_cover, album.cover_art_url)), ''
+      ) is not null
+      order by md5(p_seed || ':song:' || identity.identity_key)
+      limit 40
+    )
+    select
+      simulated.item_id,
+      simulated.title,
+      simulated.artist,
+      simulated.artwork_url,
+      round(simulated.raw_average * 2) / 2,
+      case
+        when simulated.raw_count <= 5 then '3–5'
+        when simulated.raw_count <= 10 then '6–10'
+        else '11+'
+      end,
+      true
+    from simulated;
+  end if;
+end;
+$$;
+
+revoke all on function public.get_bom_admin_game_preview_pool(text, text)
+  from public, anon, authenticated, service_role;
+grant execute on function public.get_bom_admin_game_preview_pool(text, text)
+  to authenticated;
+
+drop function if exists public.get_historical_chart_entry_rating_summaries(bigint[]);
+create function public.get_historical_chart_entry_rating_summaries(
   p_chart_entry_ids bigint[]
 )
 returns table (
   chart_entry_id bigint,
-  community_average numeric,
-  community_rating_count bigint,
+  community_rounded_average numeric,
+  community_rating_count_band text,
   personal_rating smallint
 )
 language plpgsql
@@ -1058,8 +1505,8 @@ begin
     return query
     select
       entry.id,
-      community.average_rating,
-      coalesce(community.rating_count, 0),
+      community.rounded_average,
+      community.rating_count_band,
       null::smallint
     from public.quick_rate_collection_tracks entry
     left join public.community_historical_chart_rating_summaries community
@@ -1072,8 +1519,8 @@ begin
     return query
     select
       entry.id,
-      community.average_rating,
-      coalesce(community.rating_count, 0),
+      community.rounded_average,
+      community.rating_count_band,
       mine.rating::smallint
     from public.quick_rate_collection_tracks entry
     left join public.community_historical_chart_rating_summaries community
@@ -1095,7 +1542,8 @@ revoke all on function public.get_historical_chart_entry_rating_summaries(bigint
 grant execute on function public.get_historical_chart_entry_rating_summaries(bigint[])
   to anon, authenticated, service_role;
 
-create or replace function public.search_catalogue(
+drop function if exists public.search_catalogue(text, integer);
+create function public.search_catalogue(
   p_query text,
   p_per_type_limit integer default 20
 )
@@ -1112,8 +1560,8 @@ returns table (
   release_date date,
   cover_art_url text,
   custom_cover text,
-  community_average numeric,
-  community_count bigint,
+  community_rounded_average numeric,
+  community_rating_count_band text,
   match_score integer
 )
 language sql
@@ -1207,8 +1655,8 @@ as $$
   matched_album_ratings as (
     select
       selected.local_id,
-      community.average_rating,
-      community.rating_count
+      community.rounded_average,
+      community.rating_count_band
     from selected
     join public.community_album_rating_summaries community
       on community.album_id = selected.local_id
@@ -1217,8 +1665,8 @@ as $$
   matched_song_ratings as (
     select
       selected.local_id,
-      community.average_rating,
-      community.rating_count
+      community.rounded_average,
+      community.rating_count_band
     from selected
     join public.community_song_rating_summaries community on
       (selected.canonical_song_id is not null and
@@ -1242,14 +1690,14 @@ as $$
     selected.cover_art_url,
     selected.custom_cover,
     case selected.result_type
-      when 'album' then matched_album_ratings.average_rating
-      when 'song' then matched_song_ratings.average_rating
+      when 'album' then matched_album_ratings.rounded_average
+      when 'song' then matched_song_ratings.rounded_average
       else null::numeric
     end,
     case selected.result_type
-      when 'album' then coalesce(matched_album_ratings.rating_count, 0)
-      when 'song' then coalesce(matched_song_ratings.rating_count, 0)
-      else 0::bigint
+      when 'album' then matched_album_ratings.rating_count_band
+      when 'song' then matched_song_ratings.rating_count_band
+      else null::text
     end,
     selected.match_score
   from selected
@@ -1390,8 +1838,11 @@ as $$
   community as (
     select
       track.id as song_id,
-      summary.average_rating,
-      summary.rating_count
+      summary.rounded_average,
+      summary.rating_count_band,
+      case summary.rating_count_band
+        when '3–5' then 3 when '6–10' then 6 else 11
+      end::numeric as conservative_count
     from selected_catalogue_tracks track
     join public.community_song_rating_summaries summary on
       (track.canonical_song_id is not null and
@@ -1401,8 +1852,8 @@ as $$
   ),
   community_prior as (
     select coalesce(
-      sum(community.average_rating * community.rating_count)::numeric /
-        nullif(sum(community.rating_count), 0),
+      sum(community.rounded_average * community.conservative_count)::numeric /
+        nullif(sum(community.conservative_count), 0),
       5::numeric
     ) as mean_rating
     from community
@@ -1440,12 +1891,12 @@ as $$
       track.custom_cover,
       track.cover_art_url,
       mine.rating as personal_rating,
-      community.average_rating as community_average,
-      coalesce(community.rating_count, 0) as community_rating_count,
-      case when community.rating_count > 0 then
-        ((community.rating_count * community.average_rating) +
+      community.rounded_average as community_rounded_average,
+      community.rating_count_band as community_rating_count_band,
+      case when community.rating_count_band is not null then
+        ((community.conservative_count * community.rounded_average) +
           (5 * prior.mean_rating)) /
-        (community.rating_count + 5)
+        (community.conservative_count + 5)
       end as weighted_score
     from selected_catalogue_tracks track
     left join public.canonical_recordings recording
@@ -1498,8 +1949,8 @@ as $$
       album.custom_cover,
       album.cover_art_url,
       mine.rating as personal_rating,
-      null::numeric as community_average,
-      0::bigint as community_rating_count,
+      null::numeric as community_rounded_average,
+      null::text as community_rating_count_band,
       null::numeric as weighted_score
     from public.quick_rate_collection_tracks entry
     join selected_year year on year.chart_year = entry.chart_year
@@ -1619,11 +2070,13 @@ as $$
         case when p_collection_key = 'uk-number-ones'
           then projected_row.id end asc nulls last,
         case when p_collection_key = 'bom-tracks'
-          then (projected_row.community_rating_count = 0) end,
+          then (projected_row.community_rating_count_band is null) end,
         case when p_collection_key = 'bom-tracks'
           then projected_row.weighted_score end desc nulls last,
         case when p_collection_key = 'bom-tracks'
-          then projected_row.community_rating_count end desc,
+          then case projected_row.community_rating_count_band
+            when '11+' then 3 when '6–10' then 2 when '3–5' then 1 else 0
+          end end desc,
         case when p_collection_key = 'bom-tracks'
           then projected_row.title end,
         case when p_collection_key = 'bom-tracks'

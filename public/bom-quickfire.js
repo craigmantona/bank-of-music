@@ -16,9 +16,9 @@
     state.featured.set(`${state.mode}:${a.itemId}`,a);state.featured.set(`${state.mode}:${b.itemId}`,b);
     return Math.random()<.5?{left:a,right:b}:{left:b,right:a};
   }
-  function normalise(r){return{itemId:Number(r.item_id),title:r.title,artist:r.artist,artworkUrl:r.artwork_url,rating:Number(r.average_rating),ratingCount:Number(r.rating_count)};}
+  function normalise(r){return{itemId:Number(r.item_id),title:r.title,artist:r.artist,artworkUrl:r.artwork_url,rating:Number(r.rounded_average),ratingCountBand:String(r.rating_count_band||"")};}
   function seconds(){return Math.max(0,Math.ceil((state.deadline-Date.now())/1000));}
-  function card(item,reveal){return `<article class="bom-hl-card"><div class="bom-hl-art"><img src="${escapeHtml(item.artworkUrl)}" alt="${escapeHtml(item.title)} artwork"></div><div class="bom-hl-card-copy"><h2>${escapeHtml(item.title)}</h2><span>${escapeHtml(item.artist)}</span><strong class="bom-hl-score${reveal?' is-revealed':''}">${reveal?`${item.rating.toFixed(1)} / 10`:'? / 10'}</strong></div></article>`;}
+  function card(item,reveal){return `<article class="bom-hl-card"><div class="bom-hl-art"><img src="${escapeHtml(item.artworkUrl)}" alt="${escapeHtml(item.title)} artwork"></div><div class="bom-hl-card-copy"><h2>${escapeHtml(item.title)}</h2><span>${escapeHtml(item.artist)}</span><strong class="bom-hl-score${reveal?' is-revealed':''}">${reveal?`${item.rating.toFixed(1)} / 10`:'? / 10'}</strong>${reveal?`<small>${escapeHtml(item.ratingCountBand)} community ratings</small>`:""}</div></article>`;}
   function shell(body){root.innerHTML=`<main class="bom-hl bom-qf"><header class="bom-hl-header"><button data-game-close>← Discover</button><div><p>60-SECOND</p><h1>Quickfire</h1><span>Higher or Lower at full speed.</span></div><div class="bom-hl-stats"><span>Time <strong data-qf-time>${seconds()}</strong></span><span>Score <strong>${state.score}</strong></span><span>Streak <strong>${state.streak}</strong></span><span>Best <strong>${state.best}</strong></span></div></header>${body}</main>`;}
   function renderRound(message=""){
     if(!state.pair)return finish();const reveal=state.locked,p=state.pair;

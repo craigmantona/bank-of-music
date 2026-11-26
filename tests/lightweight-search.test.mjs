@@ -26,6 +26,10 @@ function localContext(rows) {
       return request;
     } },
     normaliseCompare: (value) => String(value || "").toLowerCase().replace(/[^a-z0-9]/g, ""),
+    normaliseCommunityRatingCountBand: (value) =>
+      ["3–5", "6–10", "11+"].includes(String(value || "").trim())
+        ? String(value).trim()
+        : "",
     Map, Number, String
   };
   vm.createContext(context);
@@ -54,7 +58,7 @@ test("bounded RPC results retain local identity, canonical identity, artwork and
     result_type: "song", local_id: 10, title: "Paranoid Android", artist: "Radiohead",
     album_id: 1, album_title: "OK Computer", external_id: "recording-id",
     canonical_song_id: "canonical-id", release_date: "1997-05-21", cover_art_url: "cover.jpg",
-    community_average: 9, community_count: 2, match_score: 400
+    community_rounded_average: 9, community_rating_count_band: "3–5", match_score: 400
   }];
   const { context } = localContext(rows);
   const grouped = await context.searchLocalCatalogue("Paranoid Android");
@@ -63,6 +67,7 @@ test("bounded RPC results retain local identity, canonical identity, artwork and
   assert.equal(grouped.songs[0].canonicalSongId, "canonical-id");
   assert.equal(grouped.songs[0].coverUrl, "cover.jpg");
   assert.equal(grouped.songs[0].community.average, 9);
+  assert.equal(grouped.songs[0].community.countBand, "3–5");
   assert.match(app, /community\.average \?\? community\.avg/);
 });
 

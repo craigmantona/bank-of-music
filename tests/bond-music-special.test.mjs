@@ -86,7 +86,7 @@ test("disabled Discover startup does not load Bond assets or make Bond data call
   assert.doesNotMatch(discover, /fetch\("bond-007\.json/);
   assert.match(app, /if \(!isBondFeatureEnabled\(\) \|\| !currentUser\) return false/);
   assert.match(app, /style\.href = "bom-bond\.css\?v=1"/);
-  assert.match(app, /script\.src = "bom-bond\.js\?v=2"/);
+  assert.match(app, /script\.src = "bom-bond\.js\?v=3"/);
   assert.equal(/<script[^>]+bom-bond\.js/.test(html), false);
   assert.equal(/<link[^>]+bom-bond\.css/.test(html), false);
 });

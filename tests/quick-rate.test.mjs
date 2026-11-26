@@ -28,6 +28,10 @@ function privateSessionGlobals(userId = 'me') {
     },
     isStalePrivateSessionError(error) {
       return error?.code === 'STALE_PRIVATE_SESSION';
+    },
+    normaliseCommunityRatingCountBand(value) {
+      const band = String(value || '').trim();
+      return ['3–5', '6–10', '11+'].includes(band) ? band : '';
     }
   };
 }

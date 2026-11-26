@@ -75,7 +75,8 @@ function createLibraryContext(tableRows, fail = null, currentUser = { id: "liste
     isAdmin: false,
     capturePrivateSession,
     isPrivateSessionCurrent,
-    assertPrivateSessionCurrent
+    assertPrivateSessionCurrent,
+    normaliseCommunityRatingCountBand: value => ["3–5", "6–10", "11+"].includes(value) ? value : ""
   });
   vm.runInContext(
     extract("async function fetchAllRows", "async function followArtistByName"),
@@ -170,8 +171,8 @@ test("loadLibrary paginates owner ratings, privacy-safe summaries, and followed 
     songs: [],
     ratings: makeRows(1001, "Rating").map(row => ({ ...row, user_id: "listener", album_id: row.id, rating: 8 })),
     song_ratings: makeRows(1002, "Song rating").map(row => ({ ...row, user_id: "listener", song_id: row.id, canonical_song_id: null, rating: 7 })),
-    community_album_rating_summaries: makeRows(1001, "Album summary").map(row => ({ album_id: row.id, average_rating: 8, rating_count: 3 })),
-    community_song_rating_summaries: makeRows(1002, "Song summary").map(row => ({ rating_key: `song:${row.id}`, song_id: row.id, canonical_song_id: null, average_rating: 7, rating_count: 3 })),
+    community_album_rating_summaries: makeRows(1001, "Album summary").map(row => ({ album_id: row.id, rounded_average: 8, rating_count_band: "3–5" })),
+    community_song_rating_summaries: makeRows(1002, "Song summary").map(row => ({ rating_key: `song:${row.id}`, song_id: row.id, canonical_song_id: null, rounded_average: 7, rating_count_band: "3–5" })),
     canonical_recordings: [],
     followed_artists: makeRows(1003, "Artist")
   };

@@ -60,8 +60,8 @@ test("bounded artist loader returns local albums, tracks, ratings and identity",
     catalogue_release_group_exclusions: [],
     ratings: [{ user_id: "listener", album_id: 7, rating: 9 }],
     song_ratings: [{ user_id: "listener", song_id: null, canonical_song_id: canonicalId, rating: 8 }],
-    community_album_rating_summaries: [{ album_id: 7, average_rating: 8.5, rating_count: 4 }],
-    community_song_rating_summaries: [{ rating_key: `canonical:${canonicalId}`, canonical_song_id: canonicalId, song_id: null, average_rating: 8.2, rating_count: 5 }]
+    community_album_rating_summaries: [{ album_id: 7, rounded_average: 8.5, rating_count_band: "3–5" }],
+    community_song_rating_summaries: [{ rating_key: `canonical:${canonicalId}`, canonical_song_id: canonicalId, song_id: null, rounded_average: 8, rating_count_band: "3–5" }]
   };
   const calls = [];
   const client = { from(table) {
@@ -97,7 +97,8 @@ test("bounded artist loader returns local albums, tracks, ratings and identity",
     normaliseText: value => String(value || "").trim(), normaliseCompare: value => String(value || "").trim().toLowerCase(),
     getCanonicalSongId: song => String(song?.canonical_song_id || ""),
     getCommunitySongRatingKey: song => song?.canonical_song_id ? `canonical:${song.canonical_song_id}` : `song:${Number(song?.id)}`,
-    getConfirmedMusicBrainzRecordingId: () => ""
+    getConfirmedMusicBrainzRecordingId: () => "",
+    normaliseCommunityRatingCountBand: value => ["3–5", "6–10", "11+"].includes(value) ? value : ""
   };
   vm.runInNewContext(loader, context);
   const data = await context.loadArtistDetailData({ type: "artist", name: "Radiohead" });
@@ -107,8 +108,8 @@ test("bounded artist loader returns local albums, tracks, ratings and identity",
   assert.equal(data.relatedSongs.length, 1);
   assert.equal(data.albumRatings.length, 1);
   assert.equal(data.songRatings.length, 1);
-  assert.deepEqual(JSON.parse(JSON.stringify(context.communityAlbumRatingSummariesById.get(7))), { avg: 8.5, count: 4 });
-  assert.deepEqual(JSON.parse(JSON.stringify(context.communitySongRatingSummariesByKey.get(`canonical:${canonicalId}`))), { avg: 8.2, count: 5 });
+  assert.deepEqual(JSON.parse(JSON.stringify(context.communityAlbumRatingSummariesById.get(7))), { avg: 8.5, band: "3–5" });
+  assert.deepEqual(JSON.parse(JSON.stringify(context.communitySongRatingSummariesByKey.get(`canonical:${canonicalId}`))), { avg: 8, band: "3–5" });
   assert.equal(data.followed, true);
   assert.equal(calls.some(([table]) => table === "canonical_recordings"), false);
 });

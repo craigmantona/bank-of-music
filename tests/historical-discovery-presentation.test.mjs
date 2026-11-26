@@ -10,7 +10,7 @@ const [app, discover, styles, html] = await Promise.all([
 ]);
 
 test("historical songs distinguish canonical community ratings from personal ratings", () => {
-  assert.match(discover, /communityRatingCount/);
+  assert.match(discover, /communityRatingCountBand/);
   assert.match(discover, /communityAverage/);
   assert.match(discover, /community rating/);
   assert.match(discover, /Awaiting 3 community ratings/);

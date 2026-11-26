@@ -65,7 +65,8 @@
   function sortedAlbums() {
     const albums = [...(currentModel?.albums || [])];
     if (discographySort === "community") {
-      return albums.sort((a, b) => (b.community?.average ?? -1) - (a.community?.average ?? -1) || (b.community?.count ?? 0) - (a.community?.count ?? 0) || String(a.releaseDate || "9999").localeCompare(String(b.releaseDate || "9999")) || a.title.localeCompare(b.title));
+      const bandRank = (band) => band === "11+" ? 3 : band === "6–10" ? 2 : band === "3–5" ? 1 : 0;
+      return albums.sort((a, b) => (b.community?.average ?? -1) - (a.community?.average ?? -1) || bandRank(b.community?.countBand) - bandRank(a.community?.countBand) || String(a.releaseDate || "9999").localeCompare(String(b.releaseDate || "9999")) || a.title.localeCompare(b.title));
     }
     if (discographySort === "personal") {
       return albums.sort((a, b) => (b.personal ?? -1) - (a.personal ?? -1) || (b.community?.average ?? -1) - (a.community?.average ?? -1) || String(a.releaseDate || "9999").localeCompare(String(b.releaseDate || "9999")) || a.title.localeCompare(b.title));
@@ -77,7 +78,7 @@
     const attributes = album.albumId
       ? `data-library-type="album" data-album-id="${escapeHtml(album.albumId)}"`
       : `data-artist-album-index="${album.sourceIndex}"`;
-    const community = album.community ? `${album.community.average.toFixed(1)} <small>/ 10 community</small>` : album.albumId ? "Awaiting 3 ratings" : "Not yet in BOM";
+    const community = album.community ? `${album.community.average.toFixed(1)} <small>/ 10 community · ${escapeHtml(album.community.countBand)} ratings</small>` : album.albumId ? "Awaiting 3 ratings" : "Not yet in BOM";
     const personal = album.personal !== null ? `<span class="bom-v1-artist-album-personal">You ${album.personal} / 10</span>` : "";
     const exclude = album.canExclude
       ? `<button type="button" class="secondary-btn" data-bom-exclude-remote-album="${escapeHtml(album.sourceIndex)}">Exclude from BOM</button>`
@@ -108,7 +109,7 @@
       <span class="bom-v1-artist-track-rank">${String(track.rank).padStart(2, "0")}</span>
       <button type="button" class="bom-v1-artist-track-art" ${albumLink} aria-label="Open ${escapeHtml(track.albumTitle || "album")}">${artwork({ title: track.albumTitle || track.title, artworkUrl: track.artworkUrl })}</button>
       <div class="bom-v1-artist-track-copy"><strong>${escapeHtml(track.title)}</strong><span>${escapeHtml(track.albumTitle || "Album unavailable")}${track.albumYear ? ` · ${escapeHtml(track.albumYear)}` : ""}</span></div>
-      <span class="bom-v1-artist-track-score" title="${track.community.count} community rating${track.community.count === 1 ? "" : "s"}" aria-label="${track.community.average.toFixed(1)} out of 10 from ${track.community.count} community rating${track.community.count === 1 ? "" : "s"}">${track.community.average.toFixed(1)} <small>/ 10</small></span>
+      <span class="bom-v1-artist-track-score" title="${escapeHtml(track.community.countBand)} community ratings" aria-label="${track.community.average.toFixed(1)} out of 10 from ${escapeHtml(track.community.countBand)} community ratings">${track.community.average.toFixed(1)} <small>/ 10 · ${escapeHtml(track.community.countBand)} ratings</small></span>
     </div>`;
   }
 

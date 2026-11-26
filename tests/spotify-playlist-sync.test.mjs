@@ -245,7 +245,8 @@ test("playlist integration uses the trusted resolver and preserves playlist defi
     assert.match(html, new RegExp(`data-minimum-rating="${threshold}"`));
   }
   assert.match(html, /data-playlist-type="global-top-100"/);
-  assert.match(app, /ratingCount: Number\(row\.rating_count \|\| 0\)/);
+  assert.match(app, /ratingCountBand: normaliseCommunityRatingCountBand\(row\.rating_count_band\)/);
+  assert.doesNotMatch(app.match(/async function getGlobalTop100TracksForSpotify[\s\S]*?\n\}/)?.[0] || "", /rating_count(?!_band)/);
   assert.doesNotMatch(app.match(/async function getGlobalTop100TracksForSpotify[\s\S]*?\n\}/)?.[0] || "", /allSongRatings|user_id/);
 });
 

@@ -9,7 +9,7 @@
  
  <title>Bank of Music</title>
  
- <link rel="stylesheet" href="style.css?v=92&listening-ui=6&apple-playlists=2&amazon-music=1&soundiiz=2" />
+ <link rel="stylesheet" href="style.css?v=93&listening-ui=6&apple-playlists=2&amazon-music=1&soundiiz=2" />
  <script>
   /* Stage 1 assets are development-only and add no requests to the legacy UI. */
   if (new URLSearchParams(window.location.search).get("ui") !== "legacy") {
@@ -61,7 +61,7 @@
        <button class="top-nav-btn" data-target="detailSection">⭐ Selected</button>
 	   <button class="top-nav-btn" type="button" data-target="chartsSection" onclick="window.goCharts(); return false;">🏆 Charts</button>
        <button class="top-nav-btn" data-target="settingsSection">
-  🎵 Music Playlists
+  ⚙️ Settings
 </button>
 	   <button class="top-nav-btn hidden" data-target="adminSection" data-admin-only="true">🛠 Admin</button>
      </div>
@@ -69,7 +69,7 @@
   <option value="">More</option>
   <option value="librarySection">Ratings</option>
   <option value="detailSection">Selected</option>
-<option value="settingsSection">Music Playlists</option>
+<option value="settingsSection">Settings</option>
 <option value="adminSection">Admin</option>
 </select>
    </nav>
@@ -220,16 +220,38 @@
 
   <div class="settings-page-header">
   <div>
-    <div class="settings-kicker">Music integrations</div>
+    <div class="settings-kicker">Account settings</div>
 
-    <h2>Playlists and listening</h2>
+    <h2>Privacy, playlists and listening</h2>
 
     <p class="small">
-      Take your Bank of Music ratings to Spotify, Apple Music or Amazon Music,
-      and choose which service appears when you listen.
+      Choose what appears on your public profile, take your ratings to Spotify,
+      Apple Music or Amazon Music, and set your preferred listening service.
     </p>
   </div>
 </div>
+
+  <div class="settings-panel profile-sharing-settings">
+    <div class="profile-sharing-copy">
+      <div>
+        <h3>Public profile sharing</h3>
+        <p class="small">
+          Your album and track ratings are private by default. You can choose to
+          show only your ten highest-rated albums and their exact scores on your
+          public profile. Everything else in your rating history stays private.
+        </p>
+      </div>
+      <label class="profile-sharing-toggle" for="publicTopAlbumsToggle">
+        <input id="publicTopAlbumsToggle" type="checkbox" role="switch" aria-describedby="publicTopAlbumsDescription publicTopAlbumsMessage">
+        <span>
+          <strong>Share my top-ten albums</strong>
+          <small id="publicTopAlbumsDescription">Off by default. You can change this at any time.</small>
+        </span>
+      </label>
+    </div>
+    <p class="small profile-sharing-owner-note">Your complete personal ratings and progress always remain visible to you.</p>
+    <p id="publicTopAlbumsMessage" class="small" role="status" aria-live="polite"></p>
+  </div>
 
   <div class="settings-panel listening-preference-settings">
     <h3>Listening preference</h3>
@@ -627,30 +649,30 @@
   <script src="bom-apple-music-playlist.js?v=3"></script>
   <script src="artist-easter-eggs.js?v=1"></script>
   <script src="bom-email-announcements.js?v=2"></script>
-  <script src="app.js?v=199&autocomplete=2&search-autosave=1&listening-ui=6&email-announcements=2&apple-playlists=2&amazon-music=1&soundiiz=2"></script>
+  <script src="app.js?v=200&autocomplete=2&search-autosave=1&listening-ui=6&email-announcements=2&apple-playlists=2&amazon-music=1&soundiiz=2"></script>
   <script src="bom-admin-catalogue.js?v=10"></script>
 <script>
   if (new URLSearchParams(window.location.search).get("ui") !== "legacy") {
     var foundationScript = document.createElement("script");
-    foundationScript.src = "bom-foundation.js?v=11&autocomplete=2";
+    foundationScript.src = "bom-foundation.js?v=12&autocomplete=2";
     foundationScript.addEventListener("load", function () {
       var albumScript = document.createElement("script");
-      albumScript.src = "bom-album.js?v=10";
+      albumScript.src = "bom-album.js?v=11";
       albumScript.addEventListener("load", function () {
         var artistScript = document.createElement("script");
-        artistScript.src = "bom-artist.js?v=11";
+        artistScript.src = "bom-artist.js?v=12";
         artistScript.addEventListener("load", function () {
           var discoverScript = document.createElement("script");
-          discoverScript.src = "bom-discover.js?v=16&history=10&bond=2&christmas=2";
+          discoverScript.src = "bom-discover.js?v=17&history=10&bond=2&christmas=2";
           discoverScript.addEventListener("load", function () {
             var chartsScript = document.createElement("script");
-            chartsScript.src = "bom-charts.js?v=3";
+            chartsScript.src = "bom-charts.js?v=4";
             chartsScript.addEventListener("load", function () {
               var ratingsScript = document.createElement("script");
-              ratingsScript.src = "bom-ratings.js?v=2";
+              ratingsScript.src = "bom-ratings.js?v=3";
               ratingsScript.addEventListener("load", function () {
                 var searchScript = document.createElement("script");
-                searchScript.src = "bom-search.js?v=2";
+                searchScript.src = "bom-search.js?v=3";
                 searchScript.addEventListener("load", function () {
                   window.BOMPresentationBridge && window.BOMPresentationBridge.refreshDiscover();
                 });

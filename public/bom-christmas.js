@@ -18,13 +18,14 @@
   }
 
   function card(entry, track, index, groupLabel) {
-    const hasCommunity = track?.communityRatingCount > 0;
+    const hasCommunity = Boolean(track?.communityRatingCountBand);
     const community = hasCommunity
-      ? `Community ${Number(track.communityAverage).toFixed(1)} / 10 · ${track.communityRatingCount} rating${track.communityRatingCount === 1 ? "" : "s"}`
+      ? `Community ${Number(track.communityAverage).toFixed(1)} / 10 · ${escapeHtml(track.communityRatingCountBand)} ratings`
       : track?.available && track.canonicalRecordingId ? "Awaiting 3 community ratings" : "Community rating unavailable";
     const personal = track?.personalRating;
     const spotify = /^[A-Za-z0-9]{22}$/.test(track?.spotifyId || "") ? `<a class="bom-xmas-spotify spotify-open-externally-btn" href="https://open.spotify.com/track/${track.spotifyId}" target="_blank" rel="noopener noreferrer">Open in Spotify<span class="sr-only">: ${escapeHtml(entry.title)} by ${escapeHtml(entry.artist)}</span></a>` : "";
-    return `<article class="bom-xmas-track" data-christmas-entry data-index="${index}" data-group="${entry.group}" data-decade="${Math.floor(entry.year / 10) * 10}" data-personal-rated="${personal === null || personal === undefined ? "false" : "true"}" data-community-rated="${hasCommunity}" data-community="${hasCommunity ? Number(track.communityAverage) : -1}" data-community-count="${track?.communityRatingCount || 0}" data-year="${entry.year}" tabindex="-1" style="--xmas-order:${index}"><div class="bom-xmas-rank" data-christmas-rank aria-label="Community rank">—</div><div class="bom-xmas-copy"><p>${entry.year} · ${escapeHtml(groupLabel)}</p><h2>${escapeHtml(entry.title)}</h2><h3>${escapeHtml(entry.artist)}</h3><span>${community}</span>${spotify}</div>${ratingControl(entry, track)}<p class="bom-xmas-status" role="status" aria-live="polite"></p></article>`;
+    const bandRank = track?.communityRatingCountBand === "11+" ? 3 : track?.communityRatingCountBand === "6–10" ? 2 : hasCommunity ? 1 : 0;
+    return `<article class="bom-xmas-track" data-christmas-entry data-index="${index}" data-group="${entry.group}" data-decade="${Math.floor(entry.year / 10) * 10}" data-personal-rated="${personal === null || personal === undefined ? "false" : "true"}" data-community-rated="${hasCommunity}" data-community="${hasCommunity ? Number(track.communityAverage) : -1}" data-community-band-rank="${bandRank}" data-year="${entry.year}" tabindex="-1" style="--xmas-order:${index}"><div class="bom-xmas-rank" data-christmas-rank aria-label="Community rank">—</div><div class="bom-xmas-copy"><p>${entry.year} · ${escapeHtml(groupLabel)}</p><h2>${escapeHtml(entry.title)}</h2><h3>${escapeHtml(entry.artist)}</h3><span>${community}</span>${spotify}</div>${ratingControl(entry, track)}<p class="bom-xmas-status" role="status" aria-live="polite"></p></article>`;
   }
 
   function snowLayer() {
@@ -60,7 +61,7 @@
       cards.sort((left, right) => {
         if (state.view === "year") return Number(left.dataset.year) - Number(right.dataset.year) || Number(left.dataset.index) - Number(right.dataset.index);
         if (state.view === "title") return left.querySelector("h2").textContent.localeCompare(right.querySelector("h2").textContent);
-        return Number(right.dataset.communityRated === "true") - Number(left.dataset.communityRated === "true") || Number(right.dataset.community) - Number(left.dataset.community) || Number(right.dataset.communityCount) - Number(left.dataset.communityCount) || Number(left.dataset.index) - Number(right.dataset.index);
+        return Number(right.dataset.communityRated === "true") - Number(left.dataset.communityRated === "true") || Number(right.dataset.community) - Number(left.dataset.community) || Number(right.dataset.communityBandRank) - Number(left.dataset.communityBandRank) || Number(left.dataset.index) - Number(right.dataset.index);
       });
       let rank = 0, dividerAdded = false;
       cards.forEach(cardElement => {

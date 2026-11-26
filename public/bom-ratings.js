@@ -20,22 +20,23 @@
     return `<button type="button" class="bom-v1-rating-artist" data-bom-ratings-artist="${escapeHtml(item.artist)}">${escapeHtml(item.artist || "Unknown artist")}</button>`;
   }
 
-  function score(label, value, count = 0) {
+  function score(label, value, countBand = "") {
     const number = Number(value);
     const available = value !== null && value !== "" && Number.isFinite(number);
     const awaitingCommunity = label === "Community" && !available;
-    const countText = count ? ` from ${Number(count).toLocaleString()} rating${Number(count) === 1 ? "" : "s"}` : "";
+    const countText = countBand ? ` from ${countBand} community ratings` : "";
     const title = label === "Community"
       ? available ? `${number.toFixed(1)} out of 10${countText}` : "Community score appears after 3 members rate this"
       : "";
-    return `<span class="bom-v1-rating-score"${title ? ` title="${escapeHtml(title)}"` : ""}><small>${escapeHtml(label)}</small>${awaitingCommunity ? "<strong>3 ratings needed</strong>" : `<strong>${available ? number.toFixed(label === "You" ? 0 : 1) : "—"}</strong><span>/ 10</span>`}</span>`;
+    const visibleLabel = label === "Community" && countBand ? `${label} · ${countBand} ratings` : label;
+    return `<span class="bom-v1-rating-score"${title ? ` title="${escapeHtml(title)}"` : ""}><small>${escapeHtml(visibleLabel)}</small>${awaitingCommunity ? "<strong>3 ratings needed</strong>" : `<strong>${available ? number.toFixed(label === "You" ? 0 : 1) : "—"}</strong><span>/ 10</span>`}</span>`;
   }
 
   function albumCard(item) {
     return `<article class="bom-v1-rating-album" data-bom-ratings-album="${escapeHtml(item.id)}" tabindex="0" role="link" aria-label="Open ${escapeHtml(item.title)}">
       ${artwork(item)}
       <div class="bom-v1-rating-album-copy"><h3>${escapeHtml(item.title)}</h3>${artistButton(item)}<span>${escapeHtml(item.year || "Release year unavailable")}</span></div>
-      <div class="bom-v1-rating-scores">${score("You", item.personal)}${score("Community", item.community?.average, item.community?.count)}</div>
+      <div class="bom-v1-rating-scores">${score("You", item.personal)}${score("Community", item.community?.average, item.community?.countBand)}</div>
     </article>`;
   }
 
@@ -44,7 +45,7 @@
     return `<article class="bom-v1-rating-track${canOpenAlbum ? " is-linked" : ""}"${canOpenAlbum ? ` data-bom-ratings-album="${escapeHtml(item.albumId)}" tabindex="0" role="link" aria-label="Open ${escapeHtml(item.albumTitle || "album")}"` : ""}>
       ${artwork(item, "is-track")}
       <div class="bom-v1-rating-track-copy"><h3>${escapeHtml(item.title)}</h3>${artistButton(item)}<span>${escapeHtml([item.albumTitle, item.year].filter(Boolean).join(" · ") || "Album unavailable")}</span></div>
-      <div class="bom-v1-rating-scores">${score("You", item.personal)}${score("Community", item.community?.average, item.community?.count)}</div>
+      <div class="bom-v1-rating-scores">${score("You", item.personal)}${score("Community", item.community?.average, item.community?.countBand)}</div>
     </article>`;
   }
 

@@ -152,6 +152,90 @@ async function fixtureDatabase() {
       normalised_artist_title text not null,
       normalised_title_artist text not null
     );
+    create table public.bom_daily_challenge_questions (
+      challenge_date date not null,
+      mode text not null,
+      position smallint not null,
+      left_item_id bigint not null,
+      left_title text not null,
+      left_artist text not null,
+      left_artwork_url text not null,
+      left_average_rating numeric not null,
+      left_rating_count bigint not null,
+      right_item_id bigint not null,
+      right_title text not null,
+      right_artist text not null,
+      right_artwork_url text not null,
+      right_average_rating numeric not null,
+      right_rating_count bigint not null,
+      primary key (challenge_date, mode, position)
+    );
+
+    create view public.album_rating_charts as
+      select 0::bigint item_id, 'album'::text item_type,
+        ''::text title, ''::text artist, null::text cover_art_url,
+        0::numeric average_rating, 0::bigint rating_count where false;
+    create view public.song_rating_charts as
+      select 0::bigint item_id, 'song'::text item_type,
+        ''::text title, ''::text artist, null::bigint album_id,
+        0::numeric average_rating, 0::bigint rating_count where false;
+    create view public.discover_album_catalogue as
+      select album.*, 0::integer discover_track_count,
+        null::numeric discover_average_rating,
+        0::integer discover_rating_count
+      from public.albums album;
+
+    create function public.get_global_top_tracks(integer default 100)
+    returns table(song_id bigint,canonical_song_id uuid,title text,artist text,
+      album_id bigint,album_title text,spotify_track_id text,
+      average_rating numeric,rating_count bigint)
+    language sql stable as $$ select null::bigint,null::uuid,null::text,
+      null::text,null::bigint,null::text,null::text,null::numeric,null::bigint
+      where false $$;
+    create function public.get_bom_higher_lower_pool(
+      text,integer default 3,integer default 60,text default '')
+    returns table(item_id bigint,title text,artist text,artwork_url text,
+      average_rating numeric,rating_count bigint)
+    language sql stable as $$ select null::bigint,null::text,null::text,
+      null::text,null::numeric,null::bigint where false $$;
+    create function public.get_bom_daily_challenge(text)
+    returns table(challenge_date date,"position" smallint,left_item_id bigint,
+      left_title text,left_artist text,left_artwork_url text,
+      left_average_rating numeric,left_rating_count bigint,
+      right_item_id bigint,right_title text,right_artist text,
+      right_artwork_url text,right_average_rating numeric,
+      right_rating_count bigint)
+    language sql as $$ select null::date,null::smallint,null::bigint,
+      null::text,null::text,null::text,null::numeric,null::bigint,
+      null::bigint,null::text,null::text,null::text,null::numeric,null::bigint
+      where false $$;
+    create function public.get_bom_game_readiness()
+    returns table(mode text,eligible_items bigint,eligible_pairs bigint,
+      classic_ready boolean,quickfire_ready boolean,daily_ready boolean)
+    language sql stable as $$ select null::text,null::bigint,null::bigint,
+      false,false,false where false $$;
+    create function public.get_bom_admin_game_preview_pool(text,text default 'preview')
+    returns table(item_id bigint,title text,artist text,artwork_url text,
+      average_rating numeric,rating_count bigint,simulated boolean)
+    language sql stable as $$ select null::bigint,null::text,null::text,
+      null::text,null::numeric,null::bigint,false where false $$;
+    create function public.get_historical_chart_entry_rating_summaries(bigint[])
+    returns table(chart_entry_id bigint,community_average numeric,
+      community_rating_count bigint,personal_rating smallint)
+    language sql stable as $$ select null::bigint,null::numeric,null::bigint,
+      null::smallint where false $$;
+    create function public.search_catalogue(text,integer default 20)
+    returns table(result_type text,local_id bigint,title text,artist text,
+      album_id bigint,album_title text,external_source text,external_id text,
+      canonical_song_id uuid,release_date date,cover_art_url text,
+      custom_cover text,community_average numeric,community_count bigint,
+      match_score integer)
+    language sql stable as $$ select null::text,null::bigint,null::text,
+      null::text,null::bigint,null::text,null::text,null::text,null::uuid,
+      null::date,null::text,null::text,null::numeric,null::bigint,null::integer
+      where false $$;
+    create function public.get_quick_rate_year(text,integer default null)
+    returns jsonb language sql stable as $$ select '{}'::jsonb $$;
 
     create function public.search_catalogue_is_near(text, text)
     returns boolean language sql immutable as $$ select false $$;
@@ -352,7 +436,7 @@ async function rawRatingSnapshot(db) {
 
 async function privateProfileMetadataSnapshot(db) {
   return (await db.query(`
-    select to_jsonb(profile_row) - 'handle' as value
+    select to_jsonb(profile_row) - 'handle' - 'public_top_albums_enabled' as value
     from public.profiles profile_row
     order by profile_row.id
   `)).rows.map((row) => row.value);
@@ -401,17 +485,39 @@ test("rating privacy migrations publish only safe aggregates and enforce role is
   ]);
 
   assert.deepEqual(
-    (await db.query("select album_id,average_rating,rating_count from community_album_rating_summaries order by album_id")).rows,
-    [{ album_id: 1, average_rating: "8.0", rating_count: 3 }]
+    (await db.query("select album_id,rounded_average::float8 rounded_average,rating_count_band from community_album_rating_summaries order by album_id")).rows,
+    [{ album_id: 1, rounded_average: 8, rating_count_band: "3–5" }]
   );
   assert.deepEqual(
-    (await db.query("select rating_key,average_rating,rating_count from community_song_rating_summaries")).rows,
-    [{ rating_key: `canonical:${CANONICAL}`, average_rating: "8.0", rating_count: 3 }]
+    (await db.query("select rating_key,rounded_average::float8 rounded_average,rating_count_band from community_song_rating_summaries")).rows,
+    [{ rating_key: `canonical:${CANONICAL}`, rounded_average: 8, rating_count_band: "3–5" }]
   );
   assert.deepEqual(
-    (await db.query("select chart_entry_id,average_rating,rating_count from community_historical_chart_rating_summaries")).rows,
-    [{ chart_entry_id: 1, average_rating: "6.0", rating_count: 3 }]
+    (await db.query("select chart_entry_id,rounded_average::float8 rounded_average,rating_count_band from community_historical_chart_rating_summaries")).rows,
+    [{ chart_entry_id: 1, rounded_average: 6, rating_count_band: "3–5" }]
   );
+
+  for (const tableName of [
+    "community_album_rating_summaries",
+    "community_song_rating_summaries",
+    "community_historical_chart_rating_summaries"
+  ]) {
+    const publishedColumns = (await db.query(`
+      select column_name
+      from information_schema.columns
+      where table_schema='public' and table_name=$1
+      order by ordinal_position
+    `, [tableName])).rows.map((row) => row.column_name);
+    assert.ok(publishedColumns.includes("rounded_average"), tableName);
+    assert.ok(publishedColumns.includes("rating_count_band"), tableName);
+    assert.ok(!publishedColumns.includes("average_rating"), tableName);
+    assert.ok(!publishedColumns.includes("rating_count"), tableName);
+  }
+
+  assert.ok((await db.query(`
+    select bool_and(public_top_albums_enabled is false) as all_private
+    from public.profiles
+  `)).rows[0].all_private);
 
   const publicProfileColumns = (await db.query(`
     select column_name from information_schema.columns
@@ -480,13 +586,13 @@ test("rating privacy migrations publish only safe aggregates and enforce role is
 
   // Direct canonical ratings win over later legacy occurrence rows for the same member.
   await db.exec("update song_ratings set rating=0,created_at='2027-01-01' where user_id='" + USERS.one + "' and song_id=1");
-  assert.equal((await db.query("select average_rating from community_song_rating_summaries")).rows[0].average_rating, "8.0");
+  assert.equal(Number((await db.query("select rounded_average from community_song_rating_summaries")).rows[0].rounded_average), 8);
   await db.exec("update song_ratings set rating=10 where user_id='" + USERS.one + "' and canonical_song_id='" + CANONICAL + "'");
-  assert.equal((await db.query("select average_rating from community_song_rating_summaries")).rows[0].average_rating, "8.7");
+  assert.equal(Number((await db.query("select rounded_average from community_song_rating_summaries")).rows[0].rounded_average), 8.5);
 
   // A third member publishes a cohort; removing them suppresses it again.
   await db.query("insert into ratings(user_id,album_id,rating) values($1,2,5)", [USERS.three]);
-  assert.equal((await db.query("select rating_count from community_album_rating_summaries where album_id=2")).rows[0].rating_count, 3);
+  assert.equal((await db.query("select rating_count_band from community_album_rating_summaries where album_id=2")).rows[0].rating_count_band, "3–5");
   await db.query("delete from ratings where user_id=$1 and album_id=2", [USERS.three]);
   assert.equal((await db.query("select count(*)::int count from community_album_rating_summaries where album_id=2")).rows[0].count, 0);
 
@@ -499,7 +605,7 @@ test("rating privacy migrations publish only safe aggregates and enforce role is
     "insert into historical_chart_entry_ratings(user_id,chart_entry_id,rating) values($1,1,8)",
     [USERS.three]
   );
-  assert.equal((await db.query("select average_rating from community_historical_chart_rating_summaries where chart_entry_id=1")).rows[0].average_rating, "6.0");
+  assert.equal(Number((await db.query("select rounded_average from community_historical_chart_rating_summaries where chart_entry_id=1")).rows[0].rounded_average), 6);
 
   await db.exec(`
     insert into songs(id,title,artist,album_id) values(4,'Deleted Legacy','Artist B',2);
@@ -508,9 +614,34 @@ test("rating privacy migrations publish only safe aggregates and enforce role is
     insert into song_ratings(user_id,song_id,rating)
     values($1,4,3),($2,4,5),($3,4,7)
   `, [USERS.one, USERS.two, USERS.three]);
-  assert.equal((await db.query("select rating_count from community_song_rating_summaries where rating_key='song:4'")).rows[0].rating_count, 3);
+  assert.equal((await db.query("select rating_count_band from community_song_rating_summaries where rating_key='song:4'")).rows[0].rating_count_band, "3–5");
   await db.exec("delete from songs where id=4");
   assert.equal((await db.query("select count(*)::int count from community_song_rating_summaries where rating_key='song:4'")).rows[0].count, 0);
+
+  // Bands change only at the approved privacy boundaries; no exact count is
+  // persisted in the public projection.
+  const bandUsers = Array.from({ length: 11 }, (_, index) =>
+    `30000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`
+  );
+  for (let index = 0; index < bandUsers.length; index += 1) {
+    await db.query(
+      "insert into ratings(user_id,album_id,rating) values($1,3,$2)",
+      [bandUsers[index], index % 2 === 0 ? 7 : 8]
+    );
+    const published = (await db.query(`
+      select rounded_average,rating_count_band
+      from community_album_rating_summaries where album_id=3
+    `)).rows[0];
+    if (index < 2) {
+      assert.equal(published, undefined);
+    } else {
+      assert.equal(Number(published.rounded_average) % 0.5, 0);
+      assert.equal(
+        published.rating_count_band,
+        index < 5 ? "3–5" : index < 10 ? "6–10" : "11+"
+      );
+    }
+  }
 
   await db.exec("rollback");
   assert.deepEqual(await rawRatingSnapshot(db), rawRatingsBefore);
@@ -557,15 +688,15 @@ test("rating privacy migrations publish only safe aggregates and enforce role is
   );
 
   const publicAlbums = await asRole(db, "anon", null,
-    "select album_id,average_rating,rating_count from community_album_rating_summaries");
+    "select album_id,rounded_average,rating_count_band from community_album_rating_summaries");
   assert.equal(publicAlbums.rows.length, 1);
   for (const [role, userId] of [
     ["anon", null],
     ["authenticated", USERS.one]
   ]) {
     for (const statement of [
-      "insert into community_album_rating_summaries(album_id,average_rating,rating_count) values(3,1,3)",
-      "update community_album_rating_summaries set average_rating=1",
+      "insert into community_album_rating_summaries(album_id,rounded_average,rating_count_band) values(3,1,'3–5')",
+      "update community_album_rating_summaries set rounded_average=1",
       "delete from community_album_rating_summaries"
     ]) {
       await assert.rejects(
@@ -582,12 +713,11 @@ test("rating privacy migrations publish only safe aggregates and enforce role is
 
   const anonHistorical = await asRole(db, "anon", null,
     "select * from get_historical_chart_entry_rating_summaries(array[1::bigint])");
-  assert.deepEqual(anonHistorical.rows, [{
-    chart_entry_id: 1,
-    community_average: "6.0",
-    community_rating_count: 3,
-    personal_rating: null
-  }]);
+  assert.equal(anonHistorical.rows.length, 1);
+  assert.equal(anonHistorical.rows[0].chart_entry_id, 1);
+  assert.equal(Number(anonHistorical.rows[0].community_rounded_average), 6);
+  assert.equal(anonHistorical.rows[0].community_rating_count_band, "3–5");
+  assert.equal(anonHistorical.rows[0].personal_rating, null);
   const ownerHistorical = await asRole(db, "authenticated", USERS.one,
     "select * from get_historical_chart_entry_rating_summaries(array[1::bigint])");
   assert.equal(ownerHistorical.rows[0].personal_rating, 4);
@@ -595,12 +725,53 @@ test("rating privacy migrations publish only safe aggregates and enforce role is
   const globalTracks = await asRole(db, "anon", null,
     "select * from get_global_top_tracks(100)");
   assert.equal(globalTracks.rows.length, 1);
-  assert.equal(globalTracks.rows[0].rating_count, 3);
+  assert.equal(globalTracks.rows[0].rating_count_band, "3–5");
+  assert.equal(Number(globalTracks.rows[0].rounded_average), 8);
+  assert.ok(globalTracks.fields.every((field) =>
+    !["average_rating", "rating_count"].includes(field.name)));
+
+  const gamePool = await asRole(db, "service_role", null,
+    "select * from get_bom_higher_lower_pool('albums',3,60,'privacy-test')");
+  assert.equal(gamePool.rows.length, 1);
+  assert.equal(gamePool.rows[0].rating_count_band, "3–5");
+  assert.ok(gamePool.fields.every((field) =>
+    !["average_rating", "rating_count"].includes(field.name)));
+
+  const adminPreview = await asRole(db, "authenticated", USERS.admin,
+    "select * from get_bom_admin_game_preview_pool('albums','privacy-test')");
+  assert.ok(adminPreview.rows.length > 0);
+  assert.ok(adminPreview.rows.every((row) =>
+    ["3–5", "6–10", "11+"].includes(row.rating_count_band) &&
+    Number(row.rounded_average) % 0.5 === 0));
+  assert.ok(adminPreview.fields.every((field) =>
+    !["average_rating", "rating_count"].includes(field.name)));
+
+  const dailyChallenge = await asRole(db, "service_role", null,
+    "select * from get_bom_daily_challenge('albums')");
+  assert.deepEqual(dailyChallenge.rows, []);
+  assert.ok(dailyChallenge.fields.every((field) =>
+    !["left_average_rating", "left_rating_count",
+      "right_average_rating", "right_rating_count"].includes(field.name)));
+
+  const readiness = await asRole(db, "service_role", null,
+    "select * from get_bom_game_readiness() order by mode");
+  assert.equal(readiness.rows.length, 2);
 
   const quickRate = await asRole(db, "authenticated", USERS.one,
     "select get_quick_rate_year('bom-tracks',2000) payload");
   assert.equal(quickRate.rows[0].payload.entries.length, 1);
-  assert.equal(quickRate.rows[0].payload.entries[0].community_rating_count, 3);
+  assert.equal(
+    quickRate.rows[0].payload.entries[0].community_rating_count_band,
+    "3–5"
+  );
+  assert.equal(
+    Number(quickRate.rows[0].payload.entries[0].community_rounded_average),
+    8
+  );
+  assert.equal(
+    "community_rating_count" in quickRate.rows[0].payload.entries[0],
+    false
+  );
   assert.equal(quickRate.rows[0].payload.entries[0].personal_rating, 8);
 
   const ownerAlbumRows = await asRole(db, "authenticated", USERS.one,
@@ -819,10 +990,109 @@ test("rating privacy migrations publish only safe aggregates and enforce role is
     publicRows: [{ handle: null }]
   });
 
-  const topAlbums = await asRole(db, "anon", null,
+  const privateByDefault = await asRole(db, "anon", null,
     "select * from get_public_profile_top_albums($1)", [USERS.one]);
-  assert.ok(topAlbums.rows.length <= 10);
-  assert.ok(topAlbums.fields.every((field) => ["album_id", "rating"].includes(field.name)));
+  assert.deepEqual(privateByDefault.rows, []);
+
+  await assert.rejects(
+    asRole(
+      db,
+      "authenticated",
+      USERS.two,
+      `update profiles set public_top_albums_enabled=true
+       where id=$1 returning id`,
+      [USERS.one]
+    ),
+    /permission denied/i
+  );
+
+  await assert.rejects(
+    asRole(
+      db,
+      "authenticated",
+      USERS.one,
+      `update profiles set public_top_albums_enabled=true
+       where id=$1 returning id`,
+      [USERS.one]
+    ),
+    /permission denied/i
+  );
+
+  const optedIn = await withinRole(
+    db,
+    "authenticated",
+    USERS.one,
+    async () => {
+      const preference = await db.query(`
+        select set_public_top_albums_sharing(true) as enabled
+      `);
+      const personal = await db.query(`
+        select album_id,rating from ratings
+        where user_id=$1 order by album_id
+      `, [USERS.one]);
+      await db.exec("set local role anon");
+      const published = await db.query(
+        "select * from get_public_profile_top_albums($1)", [USERS.one]
+      );
+      return {
+        preference: preference.rows,
+        personal: personal.rows,
+        published: published.rows,
+        publishedFields: published.fields.map((field) => field.name)
+      };
+    }
+  );
+  assert.deepEqual(optedIn.preference, [{ enabled: true }]);
+  assert.ok(optedIn.personal.length > 0);
+  assert.ok(optedIn.published.length > 0);
+  assert.ok(optedIn.published.length <= 10);
+  assert.deepEqual(optedIn.publishedFields, ["album_id", "rating"]);
+
+  const stillPrivate = await asRole(db, "anon", null,
+    "select * from get_public_profile_top_albums($1)", [USERS.one]);
+  assert.deepEqual(stillPrivate.rows, []);
+
+  await assert.rejects(
+    asRole(
+      db,
+      "authenticated",
+      USERS.admin,
+      `update profiles set public_top_albums_enabled=true
+       where id=$1 returning id`,
+      [USERS.one]
+    ),
+    /permission denied/i
+  );
+
+  await assert.rejects(
+    asRole(
+      db,
+      "service_role",
+      null,
+      `update profiles set public_top_albums_enabled=true
+       where id=$1 returning id`,
+      [USERS.one]
+    ),
+    /Sharing preference can only be changed by its owner/i
+  );
+
+  const adminOtherSetting = await asRole(
+    db,
+    "authenticated",
+    USERS.admin,
+    "update profiles set birth_year=1985 where id=$1 returning birth_year",
+    [USERS.one]
+  );
+  assert.deepEqual(adminOtherSetting.rows, [{ birth_year: 1985 }]);
+
+  const serviceOtherSetting = await asRole(
+    db,
+    "service_role",
+    null,
+    "update profiles set birth_year=1986 where id=$1 returning birth_year",
+    [USERS.one]
+  );
+  assert.deepEqual(serviceOtherSetting.rows, [{ birth_year: 1986 }]);
 
   const publicDefiners = (await db.query(`
     select proname from pg_proc p join pg_namespace n on n.oid=p.pronamespace
@@ -833,6 +1103,21 @@ test("rating privacy migrations publish only safe aggregates and enforce role is
     ) and p.prosecdef
   `)).rows;
   assert.deepEqual(publicDefiners, []);
+
+  assert.deepEqual((await db.query(`
+    select p.prosecdef,
+      has_function_privilege('anon', p.oid, 'EXECUTE') anon_execute,
+      has_function_privilege('authenticated', p.oid, 'EXECUTE') auth_execute,
+      has_function_privilege('service_role', p.oid, 'EXECUTE') service_execute
+    from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+    where n.nspname='public'
+      and p.oid='public.set_public_top_albums_sharing(boolean)'::regprocedure
+  `)).rows, [{
+    prosecdef: true,
+    anon_execute: false,
+    auth_execute: true,
+    service_execute: false
+  }]);
 
   const privateExecutionFor = async (role) => (await db.query(`
     select p.oid::regprocedure::text as signature
@@ -855,8 +1140,11 @@ test("rating privacy migrations publish only safe aggregates and enforce role is
     from pg_proc p join pg_namespace n on n.oid=p.pronamespace
     where n.nspname='private'
   `)).rows[0].count);
-  assert.equal((await privateExecutionFor("service_role")).length,
-    allPrivateFunctionCount);
+  const servicePrivateFunctions = await privateExecutionFor("service_role");
+  assert.equal(servicePrivateFunctions.length, allPrivateFunctionCount - 1);
+  assert.ok(!servicePrivateFunctions.includes(
+    "private.guard_public_top_albums_sharing()"
+  ));
 
   const anonSequenceUsage = (await db.query(`
     select has_sequence_privilege('anon', sequence_oid, 'USAGE') allowed

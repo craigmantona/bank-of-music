@@ -103,7 +103,7 @@ test("disabled startup lazy-loads no Christmas asset or data", () => {
   assert.doesNotMatch(discover, /fetch\("christmas-100\.json/);
   assert.match(app, /if \(!isChristmasFeatureEnabled\(\) \|\| !currentUser\) return false/);
   assert.match(app, /style\.href = "bom-christmas\.css\?v=4"/);
-  assert.match(app, /script\.src = "bom-christmas\.js\?v=4"/);
+  assert.match(app, /script\.src = "bom-christmas\.js\?v=5"/);
   assert.equal(/<script[^>]+bom-christmas\.js/.test(html), false);
   assert.equal(/<link[^>]+bom-christmas\.css/.test(html), false);
 });
@@ -120,7 +120,8 @@ test("rating flow reuses canonical personal persistence and community chart data
 test("community ranking, threshold separation, Next Unrated and filters are present", () => {
   for (const pattern of [/Community Top 100/, /Awaiting 3 Ratings/, /Awaiting 3 community ratings/, /3 independent member ratings/, /data-christmas-next/, /Next unrated/, /data-christmas-group/, /data-christmas-decade/, /data-community-rated/, /data-personal-rated/]) assert.match(christmas, pattern);
   assert.match(christmas, /Number\(right\.dataset\.community\) - Number\(left\.dataset\.community\)/);
-  assert.match(christmas, /Number\(right\.dataset\.communityCount\) - Number\(left\.dataset\.communityCount\)/);
+  assert.match(christmas, /Number\(right\.dataset\.communityBandRank\) - Number\(left\.dataset\.communityBandRank\)/);
+  assert.doesNotMatch(christmas, /communityCount\b/);
   assert.match(christmas, /querySelector\("\[data-christmas-rating-group\]"\)/);
 });
 

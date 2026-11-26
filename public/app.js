@@ -673,9 +673,9 @@ function resetHistoricalChartRatingCacheForViewer() {
 }
 
 function normaliseHistoricalChartRatingSummary(row, chartEntryId) {
-  const count = Math.max(0, Number(row?.community_rating_count) || 0);
-  const average = count > 0 && Number.isFinite(Number(row?.community_average))
-    ? Number(row.community_average)
+  const countBand = normaliseCommunityRatingCountBand(row?.community_rating_count_band);
+  const average = countBand && Number.isFinite(Number(row?.community_rounded_average))
+    ? Number(row.community_rounded_average)
     : null;
   const personal = row?.personal_rating === null || row?.personal_rating === undefined
     ? null
@@ -683,7 +683,7 @@ function normaliseHistoricalChartRatingSummary(row, chartEntryId) {
   return {
     chartEntryId: Number(chartEntryId),
     communityAverage: average,
-    communityRatingCount: count,
+    communityRatingCountBand: countBand,
     personalRating: Number.isInteger(personal) && personal >= 0 && personal <= 10 ? personal : null
   };
 }
@@ -783,7 +783,7 @@ async function openHigherLower() {
         document.head.append(style);
       }
       const script = document.createElement("script");
-      script.src = "bom-higher-lower.js?v=1";
+      script.src = "bom-higher-lower.js?v=2";
       script.async = true;
       script.onload = resolve;
       script.onerror = () => reject(new Error("Higher or Lower could not load."));
@@ -833,7 +833,12 @@ async function loadBOMGameAsset(name) {
   if (!gameAssetPromises.has(name)) {
     const load = new Promise((resolve, reject) => {
       const script = document.createElement("script");
-      const version = ["bom-daily-results", "bom-daily-challenge", "bom-game-preview"].includes(name) ? 3 : 1;
+      const version = {
+        "bom-daily-results": 3,
+        "bom-daily-challenge": 4,
+        "bom-game-preview": 4,
+        "bom-quickfire": 2
+      }[name] || 1;
       script.src = `${name}.js?v=${version}`;
       script.async = true;
       script.onload = resolve;
@@ -935,7 +940,7 @@ async function openBondSpecial() {
         document.head.append(style);
       }
       const script = document.createElement("script");
-      script.src = "bom-bond.js?v=2";
+      script.src = "bom-bond.js?v=3";
       script.async = true;
       script.onload = resolve;
       script.onerror = () => reject(new Error("The 007 experience could not load."));
@@ -961,7 +966,7 @@ async function loadBondMusicData(manifest) {
     supabaseClient.from("songs").select("id,title,artist,album_id,canonical_song_id,spotify_track_id,is_deleted").in("id", trackIds).eq("is_deleted", false),
     canonicalIds.length ? supabaseClient.from("song_ratings").select("song_id,canonical_song_id,rating").eq("user_id", sessionSnapshot.userId).in("canonical_song_id", canonicalIds) : Promise.resolve({ data: [], error: null }),
     supabaseClient.from("song_ratings").select("song_id,canonical_song_id,rating").eq("user_id", sessionSnapshot.userId).in("song_id", trackIds),
-    supabaseClient.from("song_rating_charts").select("item_id,average_rating,rating_count").in("item_id", trackIds)
+    supabaseClient.from("song_rating_charts").select("item_id,rounded_average,rating_count_band").in("item_id", trackIds)
   ]);
   for (const result of [songsResult, personalByCanonical, personalBySong]) if (result.error) throw result.error;
   assertPrivateSessionCurrent(sessionSnapshot);
@@ -976,7 +981,7 @@ async function loadBondMusicData(manifest) {
       const canonicalId = getCanonicalSongId(song);
       const mine = personal.find(row => canonicalId ? row.canonical_song_id === canonicalId : Number(row.song_id) === id);
       const aggregate = community.find(row => Number(row.item_id) === id);
-      return { catalogueTrackId: id, available: Boolean(song), personalRating: mine?.rating ?? null, communityAverage: aggregate?.average_rating ?? null, communityRatingCount: Number(aggregate?.rating_count || 0) };
+      return { catalogueTrackId: id, available: Boolean(song), personalRating: mine?.rating ?? null, communityAverage: aggregate?.rounded_average ?? null, communityRatingCountBand: normaliseCommunityRatingCountBand(aggregate?.rating_count_band) };
     }),
     launch: window.BOM_BOND_FEATURE
   };
@@ -1014,7 +1019,7 @@ async function openChristmasSpecial() {
         document.head.append(style);
       }
       const script = document.createElement("script");
-      script.src = "bom-christmas.js?v=4";
+      script.src = "bom-christmas.js?v=5";
       script.async = true;
       script.onload = resolve;
       script.onerror = () => reject(new Error("The Christmas Special could not load."));
@@ -1065,7 +1070,7 @@ async function loadChristmasMusicData(manifest) {
       spotifyId: canonical?.preferred_spotify_track_id || entry.spotifyId || "",
       personalRating: mine?.rating ?? null,
       communityAverage: community?.avg ?? null,
-      communityRatingCount: community?.count || 0
+      communityRatingCountBand: community?.band || ""
     };
   }) };
 }
@@ -1467,8 +1472,8 @@ window.BOMPresentationBridge = Object.freeze({
         originalReleaseDate: album.original_release_date || "",
         releaseDate: album.release_date || "",
         releaseGroupId: album.musicbrainz_release_group_id || "",
-        rating: album.discover_average_rating ?? null,
-        ratingCount: Number(album.discover_rating_count || 0)
+        rating: album.discover_rounded_average ?? null,
+        ratingCountBand: normaliseCommunityRatingCountBand(album.discover_rating_count_band)
       })),
       numberOnes: resolvedRows.map(({ row, song }) => {
         const canonicalId = String(song?.canonical_song_id || row.canonical_song_id || "").trim();
@@ -1478,7 +1483,7 @@ window.BOMPresentationBridge = Object.freeze({
           resolvedSongId: song?.id || null,
           artworkUrl: artworkForSong(song) || historicalCovers.get(Number(row.id)) || "",
           communityAverage: community?.avg ?? null,
-          communityRatingCount: Number(community?.count || 0),
+          communityRatingCountBand: community?.band || "",
           personalRating: ratingByCanonicalId.get(canonicalId) ?? ratingBySongId.get(Number(song?.id)) ?? null,
           provisionalRatingSummary: provisionalSummaries.get(Number(row.id)) || null
         };
@@ -1977,10 +1982,17 @@ async function loadChartSongContext(songRows) {
       rating_key: getCommunitySongRatingKey(song || { id: row.item_id }),
       canonical_song_id: getCanonicalSongId(song) || null,
       song_id: song?.id || row.item_id,
-      average_rating: row.average_rating,
-      rating_count: row.rating_count
+      rounded_average: row.rounded_average,
+      rating_count_band: row.rating_count_band
     };
   }));
+}
+
+function rankCommunityChartRows(rows) {
+  return [...(rows || [])].sort((left, right) =>
+    Number(right.rounded_average) - Number(left.rounded_average) ||
+    getCommunityRatingBandRank(right.rating_count_band) - getCommunityRatingBandRank(left.rating_count_band)
+  );
 }
 
 async function loadCharts() {
@@ -1997,15 +2009,13 @@ async function loadCharts() {
   const [albumResult, songResult] = await Promise.all([
     supabaseClient
       .from("album_rating_charts")
-      .select("item_id,item_type,title,artist,cover_art_url,average_rating,rating_count")
-      .order("average_rating", { ascending: false })
-      .order("rating_count", { ascending: false })
+      .select("item_id,item_type,title,artist,cover_art_url,rounded_average,rating_count_band")
+      .order("rounded_average", { ascending: false })
       .limit(20),
     supabaseClient
       .from("song_rating_charts")
-      .select("item_id,item_type,title,artist,album_id,average_rating,rating_count")
-      .order("average_rating", { ascending: false })
-      .order("rating_count", { ascending: false })
+      .select("item_id,item_type,title,artist,album_id,rounded_average,rating_count_band")
+      .order("rounded_average", { ascending: false })
       .limit(20)
   ]);
   const { data: albums, error: albumError } = albumResult;
@@ -2029,26 +2039,29 @@ async function loadCharts() {
     return;
   }
 
+  const rankedAlbums = rankCommunityChartRows(albums);
+  const rankedSongs = rankCommunityChartRows(songs);
+
   if (isStageOnePresentation() && window.BOMChartsUI) {
     try {
-      await loadChartSongContext(songs || []);
+      await loadChartSongContext(rankedSongs);
     } catch (error) {
       console.error("Chart context load failed", getBoundedCatalogueDiagnostic(error));
       chartRoot.innerHTML = window.BOMChartsUI.renderError();
       return;
     }
-    chartRoot.innerHTML = window.BOMChartsUI.render(buildStageOneChartsModel(albums || [], songs || []));
+    chartRoot.innerHTML = window.BOMChartsUI.render(buildStageOneChartsModel(rankedAlbums, rankedSongs));
     return;
   }
 
   globalAlbumCharts.innerHTML = `
     <h3>🔥 Top 10 Albums</h3>
-    ${renderChartRows(albums || [])}
+    ${renderChartRows(rankedAlbums)}
   `;
 
   ageAlbumCharts.innerHTML = `
     <h3>🎵 Top 10 Songs</h3>
-    ${renderChartRows(songs || [])}
+    ${renderChartRows(rankedSongs)}
   `;
 
   fixChartSectionHeadings();
@@ -2063,10 +2076,10 @@ function buildStageOneChartsModel(albumRows, songRows) {
       artist: row.artist || album?.artist || "Unknown artist",
       year: String(album?.original_release_date || album?.release_date || "").match(/\b\d{4}\b/)?.[0] || "",
       artworkUrl: row.cover_art_url || row.cover_url || row.image_url || (album ? getAlbumArtworkUrl(album) : ""),
-      averageRating: row.average_rating,
-      ratingCount: row.rating_count
+      averageRating: row.rounded_average,
+      ratingCountBand: normaliseCommunityRatingCountBand(row.rating_count_band)
     };
-  });
+  }).sort((a, b) => b.averageRating - a.averageRating || getCommunityRatingBandRank(b.ratingCountBand) - getCommunityRatingBandRank(a.ratingCountBand));
   const rowsByIdentity = new Map();
   (songRows || []).forEach((row) => {
     const song = allSongs.find((item) => Number(item.id) === Number(row.item_id)) || {
@@ -2089,10 +2102,10 @@ function buildStageOneChartsModel(albumRows, songRows) {
       albumTitle: album?.title || "",
       year: String(album?.original_release_date || album?.release_date || "").match(/\b\d{4}\b/)?.[0] || "",
       artworkUrl: album ? getAlbumArtworkUrl(album) : "",
-      averageRating: row.average_rating,
-      ratingCount: row.rating_count
+      averageRating: row.rounded_average,
+      ratingCountBand: normaliseCommunityRatingCountBand(row.rating_count_band)
     };
-  }).sort((a, b) => b.averageRating - a.averageRating || b.ratingCount - a.ratingCount);
+  }).sort((a, b) => b.averageRating - a.averageRating || getCommunityRatingBandRank(b.ratingCountBand) - getCommunityRatingBandRank(a.ratingCountBand));
   return { albums, tracks };
 }
 
@@ -2105,7 +2118,7 @@ function renderAlbumCharts(albums) {
           <div class="chart-rank">#${i + 1}</div>
           <div class="chart-title">${a.title}</div>
           <div class="chart-artist">${a.artist}</div>
-          <div class="chart-rating">⭐ ${a.average_rating}</div>
+          <div class="chart-rating">⭐ ${Number(a.rounded_average).toFixed(1)} · ${escapeHtml(formatCommunityRatingBand(a.rating_count_band))}</div>
         </div>
       `).join("")}
     </div>
@@ -2121,7 +2134,7 @@ function renderSongCharts(songs) {
           <div class="chart-rank">#${i + 1}</div>
           <div class="chart-title">${s.title}</div>
           <div class="chart-artist">${s.artist}</div>
-          <div class="chart-rating">⭐ ${s.average_rating}</div>
+          <div class="chart-rating">⭐ ${Number(s.rounded_average).toFixed(1)} · ${escapeHtml(formatCommunityRatingBand(s.rating_count_band))}</div>
         </div>
       `).join("")}
     </div>
@@ -2179,7 +2192,7 @@ function renderChartRows(rows) {
       </div>
 
       <div class="chart-meta">
-        ⭐ ${Number(row.average_rating).toFixed(1)}
+        ⭐ ${Number(row.rounded_average).toFixed(1)} · ${escapeHtml(formatCommunityRatingBand(row.rating_count_band))}
       </div>
 
     </div>
@@ -2194,13 +2207,16 @@ async function getChartPosition(itemType, itemId) {
 
   const { data, error } = await supabaseClient
     .from(viewName)
-    .select("item_id, average_rating, rating_count")
-    .order("average_rating", { ascending: false })
-    .order("rating_count", { ascending: false });
+    .select("item_id, rounded_average, rating_count_band")
+    .order("rounded_average", { ascending: false });
 
   if (error || !data) return null;
 
-  const index = data.findIndex((row) => Number(row.item_id) === Number(itemId));
+  const ranked = [...data].sort((left, right) =>
+    Number(right.rounded_average) - Number(left.rounded_average) ||
+    getCommunityRatingBandRank(right.rating_count_band) - getCommunityRatingBandRank(left.rating_count_band)
+  );
+  const index = ranked.findIndex((row) => Number(row.item_id) === Number(itemId));
 
   return index >= 0 ? index + 1 : null;
 }
@@ -2223,7 +2239,7 @@ async function ensureUserProfile() {
   try {
     const { data: existing, error: selectError } = await supabaseClient
       .from("profiles")
-      .select("id, handle, member_number, created_at, is_admin, birth_year, is_founding_member")
+      .select("id, handle, member_number, created_at, is_admin, birth_year, is_founding_member, public_top_albums_enabled")
       .eq("id", sessionSnapshot.userId)
       .maybeSingle();
 
@@ -2242,7 +2258,7 @@ async function ensureUserProfile() {
         birth_year: metadataBirthYear
       })
       .eq("id", sessionSnapshot.userId)
-      .select("id, handle, member_number, created_at, is_admin, birth_year, is_founding_member")
+      .select("id, handle, member_number, created_at, is_admin, birth_year, is_founding_member, public_top_albums_enabled")
       .single();
 
     assertPrivateSessionCurrent(sessionSnapshot);
@@ -2270,7 +2286,7 @@ async function ensureUserProfile() {
         handle: preferredHandle,
         birth_year: metadataBirthYear
       })
-      .select("id, handle, member_number, created_at, is_admin, birth_year, is_founding_member")
+      .select("id, handle, member_number, created_at, is_admin, birth_year, is_founding_member, public_top_albums_enabled")
       .single();
 
     assertPrivateSessionCurrent(sessionSnapshot);
@@ -2289,7 +2305,7 @@ async function ensureUserProfile() {
           handle: backupHandle,
           birth_year: metadataBirthYear
         })
-        .select("id, handle, member_number, created_at, is_admin, birth_year, is_founding_member")
+        .select("id, handle, member_number, created_at, is_admin, birth_year, is_founding_member, public_top_albums_enabled")
         .single();
 
       assertPrivateSessionCurrent(sessionSnapshot);
@@ -2312,6 +2328,73 @@ async function ensureUserProfile() {
     return null;
   }
 }
+
+function syncPublicTopAlbumsSharingControls(message = "") {
+  const toggle = document.getElementById("publicTopAlbumsToggle");
+  const status = document.getElementById("publicTopAlbumsMessage");
+  if (!toggle) return;
+
+  const ready = Boolean(currentUser?.id && currentProfile?.id === currentUser.id);
+  const enabled = ready && currentProfile?.public_top_albums_enabled === true;
+  toggle.checked = enabled;
+  toggle.disabled = !ready;
+
+  if (status) {
+    status.textContent = message || (
+      !currentUser
+        ? "Sign in to choose your public profile sharing preference."
+        : !ready
+          ? "Loading your sharing preference…"
+          : enabled
+            ? "Sharing is on. Your public profile shows up to ten top-rated albums and their scores."
+            : "Sharing is off. Your top-rated albums are visible only to you."
+    );
+  }
+}
+
+async function updatePublicTopAlbumsSharing(enabled) {
+  const toggle = document.getElementById("publicTopAlbumsToggle");
+  if (!currentUser?.id || !currentProfile) {
+    syncPublicTopAlbumsSharingControls("Sign in to change this preference.");
+    return false;
+  }
+
+  const sessionSnapshot = capturePrivateSession();
+  if (toggle) toggle.disabled = true;
+  setMessage(document.getElementById("publicTopAlbumsMessage"), "Saving your privacy preference…");
+
+  try {
+    const { data, error } = await supabaseClient.rpc("set_public_top_albums_sharing", {
+      p_enabled: enabled === true
+    });
+
+    if (error) throw error;
+    if (!isPrivateSessionCurrent(sessionSnapshot)) return false;
+    if (typeof data !== "boolean") throw new Error("The sharing preference response was invalid.");
+
+    currentProfile = {
+      ...currentProfile,
+      public_top_albums_enabled: data
+    };
+    syncPublicTopAlbumsSharingControls(
+      data === true
+        ? "Sharing is on. Your public profile now shows up to ten top-rated albums and their scores."
+        : "Sharing is off. Your top-rated albums are now private."
+    );
+    if (profileModal && !profileModal.classList.contains("hidden")) renderProfileModalContent();
+    return true;
+  } catch (error) {
+    console.error("Profile sharing preference update failed", error);
+    if (isPrivateSessionCurrent(sessionSnapshot)) {
+      syncPublicTopAlbumsSharingControls("We could not save that preference. Your previous setting is unchanged.");
+    }
+    return false;
+  }
+}
+
+document.getElementById("publicTopAlbumsToggle")?.addEventListener("change", (event) => {
+  void updatePublicTopAlbumsSharing(event.currentTarget.checked);
+});
 
 
 function getUserDisplayName() {
@@ -2482,7 +2565,7 @@ function renderProfileModalContent() {
 
 
 
-     <div class="profile-section-title">Top 10 rated albums</div>
+     <div class="profile-section-title">Your top 10 rated albums</div>
 
      <div class="profile-top-albums">
 
@@ -2522,7 +2605,9 @@ function renderProfileModalContent() {
 
      <div class="profile-help-note">
 
-       Your public display name is your handle. Your email is not shown. Your public profile shows up to 10 top-rated albums and their scores; your other ratings stay private.
+       Your email is never shown. ${currentProfile?.public_top_albums_enabled === true
+         ? "You have chosen to share up to 10 top-rated albums and their scores on your public profile. Your other ratings stay private."
+         : "These ratings are visible only to you. Top-ten album sharing is private by default and can be enabled in Account settings."}
 
      </div>
 
@@ -2600,6 +2685,10 @@ function showUserAccountMenu() {
       👤 My profile
     </button>
 
+    <button type="button" id="accountSettingsBtn">
+      ⚙️ Account settings
+    </button>
+
     <button type="button" id="accountLogoutBtn" class="account-logout-btn">
       ↪ Logout
     </button>
@@ -2624,6 +2713,14 @@ function showUserAccountMenu() {
     ?.addEventListener("click", async () => {
       menu.remove();
       await showUserProfile();
+    });
+
+  document
+    .getElementById("accountSettingsBtn")
+    ?.addEventListener("click", () => {
+      menu.remove();
+      showOnlySection("settingsSection");
+      syncPublicTopAlbumsSharingControls();
     });
 
   document
@@ -2672,6 +2769,7 @@ function updateSessionUI() {
   }
 
   updateAdminAccessUI();
+  syncPublicTopAlbumsSharingControls();
   if (currentUser && isAdmin && window.BOM_DISABLE_OPTIONAL_EDGE_ADMIN_TOOLS !== true) {
     window.BOMEmailAnnouncements?.loadAdmin(supabaseClient);
   }
@@ -3009,18 +3107,35 @@ function getAlbumNameById(albumId) {
 
 }
 
+const COMMUNITY_RATING_COUNT_BANDS = new Set(["3–5", "6–10", "11+"]);
+
+function normaliseCommunityRatingCountBand(value) {
+  const band = String(value || "").trim();
+  return COMMUNITY_RATING_COUNT_BANDS.has(band) ? band : "";
+}
+
+function getCommunityRatingBandRank(value) {
+  const band = normaliseCommunityRatingCountBand(value);
+  return band === "11+" ? 3 : band === "6–10" ? 2 : band === "3–5" ? 1 : 0;
+}
+
+function formatCommunityRatingBand(value, noun = "community ratings") {
+  const band = normaliseCommunityRatingCountBand(value);
+  return band ? `${band} ${noun}` : "Insufficient community ratings";
+}
+
 
 
 function getAlbumAverage(albumId) {
 
   const communitySummary = communityAlbumRatingSummariesById.get(Number(albumId));
-  if (communitySummary?.count > 0) return communitySummary;
+  if (communitySummary?.band) return communitySummary;
 
   const discoverStats = discoverAlbumStatsById.get(Number(albumId));
-  if (discoverStats && discoverStats.ratingCount > 0) {
+  if (discoverStats?.ratingCountBand) {
     return {
       avg: discoverStats.averageRating,
-      count: discoverStats.ratingCount
+      band: discoverStats.ratingCountBand
     };
   }
 
@@ -3356,10 +3471,9 @@ const yourRating = yourRatingRow ? Number(yourRatingRow.rating) : null;
 
     if (isStageOnePresentation()) {
       if (avgData) {
-        const count = Number(avgData.count || 0);
         averageEl.innerHTML = `<strong>${avgData.avg.toFixed(1)}</strong><span> / 10</span>`;
-        averageEl.title = `${count} community rating${count === 1 ? "" : "s"}`;
-        averageEl.setAttribute("aria-label", `${avgData.avg.toFixed(1)} out of 10 from ${count} community rating${count === 1 ? "" : "s"}`);
+        averageEl.title = formatCommunityRatingBand(avgData.band);
+        averageEl.setAttribute("aria-label", `${avgData.avg.toFixed(1)} out of 10 from ${formatCommunityRatingBand(avgData.band)}`);
       } else {
         averageEl.textContent = "Awaiting 3 ratings";
         averageEl.removeAttribute("title");
@@ -3449,13 +3563,13 @@ async function loadDiscoverData() {
     if (isPrivateSessionCurrent(sessionSnapshot)) allAlbumRatings = personalRatings;
     discoverAlbumStatsById = new Map(allAlbums.map((album) => [Number(album.id), {
       trackCount: Number(album.discover_track_count || 0),
-      averageRating: Number(album.discover_average_rating || 0),
-      ratingCount: Number(album.discover_rating_count || 0)
+      averageRating: Number(album.discover_rounded_average),
+      ratingCountBand: normaliseCommunityRatingCountBand(album.discover_rating_count_band)
     }]));
     mergeCommunityAlbumRatingSummaries(allAlbums.map((album) => ({
       album_id: album.id,
-      average_rating: album.discover_average_rating,
-      rating_count: album.discover_rating_count
+      rounded_average: album.discover_rounded_average,
+      rating_count_band: album.discover_rating_count_band
     })));
   })();
 
@@ -3834,10 +3948,10 @@ function mergeRatingRows(existingRows, incomingRows, keyForRow) {
 function mergeCommunityAlbumRatingSummaries(rows) {
   (rows || []).forEach((row) => {
     const albumId = Number(row?.album_id);
-    const count = Number(row?.rating_count || 0);
-    const avg = Number(row?.average_rating);
-    if (!Number.isSafeInteger(albumId) || albumId <= 0 || count <= 0 || !Number.isFinite(avg)) return;
-    communityAlbumRatingSummariesById.set(albumId, { avg, count });
+    const band = normaliseCommunityRatingCountBand(row?.rating_count_band);
+    const avg = Number(row?.rounded_average);
+    if (!Number.isSafeInteger(albumId) || albumId <= 0 || !band || !Number.isFinite(avg)) return;
+    communityAlbumRatingSummariesById.set(albumId, { avg, band });
   });
 }
 
@@ -3848,10 +3962,10 @@ function mergeCommunitySongRatingSummaries(rows) {
         ? `canonical:${String(row.canonical_song_id).toLowerCase()}`
         : `song:${Number(row?.song_id)}`
     ));
-    const count = Number(row?.rating_count || 0);
-    const avg = Number(row?.average_rating);
-    if (!/^(canonical:[0-9a-f-]{36}|song:\d+)$/.test(key) || count <= 0 || !Number.isFinite(avg)) return;
-    communitySongRatingSummariesByKey.set(key, { avg, count });
+    const band = normaliseCommunityRatingCountBand(row?.rating_count_band);
+    const avg = Number(row?.rounded_average);
+    if (!/^(canonical:[0-9a-f-]{36}|song:\d+)$/.test(key) || !band || !Number.isFinite(avg)) return;
+    communitySongRatingSummariesByKey.set(key, { avg, band });
   });
 }
 
@@ -4065,13 +4179,13 @@ async function loadCommunityRatingContext({ albumIds = [], songs = [], songRatin
       "community_album_rating_summaries",
       "album_id",
       uniqueAlbumIds,
-      "album_id,average_rating,rating_count"
+      "album_id,rounded_average,rating_count_band"
     ),
     fetchRowsInChunks(
       "community_song_rating_summaries",
       "rating_key",
       uniqueSongKeys,
-      "rating_key,canonical_song_id,song_id,average_rating,rating_count"
+      "rating_key,canonical_song_id,song_id,rounded_average,rating_count_band"
     )
   ]);
   mergeCommunityAlbumRatingSummaries(albumSummaries);
@@ -4274,8 +4388,8 @@ async function loadLibrary() {
     const publicCataloguePromise = Promise.all([
       fetchAllRows("albums", "title"),
       fetchAllRows("songs", "id"),
-      fetchAllRows("community_album_rating_summaries", "album_id", "album_id,average_rating,rating_count", null),
-      fetchAllRows("community_song_rating_summaries", "rating_key", "rating_key,canonical_song_id,song_id,average_rating,rating_count", null),
+      fetchAllRows("community_album_rating_summaries", "album_id", "album_id,rounded_average,rating_count_band", null),
+      fetchAllRows("community_song_rating_summaries", "rating_key", "rating_key,canonical_song_id,song_id,rounded_average,rating_count_band", null),
       fetchAllRows("canonical_recordings", "created_at"),
       fetchAllRows("catalogue_release_group_exclusions", "musicbrainz_release_group_id", "musicbrainz_release_group_id", null)
     ]);
@@ -4793,12 +4907,12 @@ function getTopRatedSongsByArtist(artistName, limit = 6) {
     .map((song) => {
       const avg = getSongAverage(song.id);
       const linkedAlbum = song.album_id ? allAlbums.find((album) => Number(album.id) === Number(song.album_id)) : null;
-      return { ...song, avgScore: avg ? avg.avg : 0, ratingCount: avg ? avg.count : 0, linkedAlbum };
+      return { ...song, avgScore: avg ? avg.avg : 0, ratingCountBand: avg?.band || "", linkedAlbum };
     })
     .filter((song) => song.avgScore > 0)
     .sort((a, b) => {
       if (b.avgScore !== a.avgScore) return b.avgScore - a.avgScore;
-      return b.ratingCount - a.ratingCount;
+      return getCommunityRatingBandRank(b.ratingCountBand) - getCommunityRatingBandRank(a.ratingCountBand);
     })
     .slice(0, limit);
 
@@ -4847,7 +4961,7 @@ function getSimilarArtistsLocal(artistName, limit = 8) {
         .map((row) => ({ album_id: row.album_id, score: Number(row.rating || 0), weight: 1 }))
     : allAlbums.flatMap((album) => {
         const summary = getAlbumAverage(album.id);
-        return summary ? [{ album_id: album.id, score: Number(summary.avg), weight: Number(summary.count || 0) }] : [];
+        return summary ? [{ album_id: album.id, score: Number(summary.avg), weight: getCommunityRatingBandRank(summary.band) }] : [];
       });
 
   ratingSignals.forEach((row) => {
@@ -5000,8 +5114,8 @@ async function buildMoreFromArtistSection(artistName, currentAlbumId = null) {
     : `<p class="small">No studio albums found for this artist yet.</p>`;
 
   const topSongsHtml = topSongs.length
-    ? buildHorizontalCarousel(topSongs.map((song) => renderPosterCard(song, { type: "song", coverUrl: song.linkedAlbum ? getAlbumArtworkUrl(song.linkedAlbum) : "", meta: `⭐ ${song.avgScore.toFixed(1)} / 10 (${song.ratingCount} rating${song.ratingCount === 1 ? "" : "s"})`, wrapperAttrs: `data-library-type="song" data-song-id="${song.id}"` })).join(""), "top-songs-carousel")
-    : `<p class="small">No rated songs by this artist yet.</p>`;
+    ? buildHorizontalCarousel(topSongs.map((song) => renderPosterCard(song, { type: "song", coverUrl: song.linkedAlbum ? getAlbumArtworkUrl(song.linkedAlbum) : "", meta: `⭐ ${song.avgScore.toFixed(1)} / 10 (${formatCommunityRatingBand(song.ratingCountBand)})`, wrapperAttrs: `data-library-type="song" data-song-id="${song.id}"` })).join(""), "top-songs-carousel")
+    : `<p class="small">Awaiting 3 community ratings for this artist's songs.</p>`;
 
   const similarHtml = await buildSimilarArtistsSection(cleanArtist);
 
@@ -5289,7 +5403,7 @@ function buildStageOneDiscoverAlbum(album) {
     artist: album.artist || "",
     artworkUrl: getAlbumArtworkUrl(album),
     year: getStageOneDiscoverYear(album),
-    community: average ? { average: Number(average.avg), count: Number(average.count || 0) } : null
+    community: average ? { average: Number(average.avg), countBand: average.band } : null
   };
 }
 
@@ -5448,7 +5562,7 @@ function renderLibrary() {
 
             meta: avgData
 
-              ? `⭐ ${avgData.avg.toFixed(1)} / 10 (${avgData.count} rating${avgData.count === 1 ? "" : "s"})`
+              ? `⭐ ${avgData.avg.toFixed(1)} / 10 (${formatCommunityRatingBand(avgData.band)})`
 
               : "Awaiting 3 community ratings",
 
@@ -5493,7 +5607,7 @@ const yourRating = getYourSongRating(song.id);
 
               albumName ? `Album: ${escapeHtml(albumName)}` : "",
 
-              avgData ? `⭐ ${avgData.avg.toFixed(1)} / 10 (${avgData.count} rating${avgData.count === 1 ? "" : "s"})` : "Awaiting 3 community ratings"
+              avgData ? `⭐ ${avgData.avg.toFixed(1)} / 10 (${formatCommunityRatingBand(avgData.band)})` : "Awaiting 3 community ratings"
 
             ].filter(Boolean).join("<br>"),
 
@@ -5523,7 +5637,7 @@ function buildStageOneRatingsModel() {
       year: String(album.original_release_date || album.release_date || "").match(/\b\d{4}\b/)?.[0] || "",
       artworkUrl: getAlbumArtworkUrl(album),
       personal: Number(ratingRow.rating),
-      community: community ? { average: community.average ?? community.avg, count: community.count } : null
+      community: community ? { average: community.average ?? community.avg, countBand: community.countBand ?? community.band } : null
     };
   }).filter(Boolean);
   const ratedTrackIdentities = new Map();
@@ -5548,7 +5662,7 @@ function buildStageOneRatingsModel() {
       year: String(album?.original_release_date || album?.release_date || "").match(/\b\d{4}\b/)?.[0] || "",
       artworkUrl: album ? getAlbumArtworkUrl(album) : "",
       personal: rating,
-      community: community ? { average: community.average ?? community.avg, count: community.count } : null
+      community: community ? { average: community.average ?? community.avg, countBand: community.countBand ?? community.band } : null
     };
   }).filter(Boolean);
   return { authenticated: Boolean(currentUser), albums, tracks };
@@ -5907,10 +6021,10 @@ function getSearchRowArtworkUrl(row) {
 function mapLocalCatalogueSearchRows(rows) {
   const grouped = { artists: [], albums: [], songs: [] };
   (rows || []).forEach((row) => {
-    const communityCount = Number(row.community_count || 0);
-    const communityAverage = Number(row.community_average);
-    const community = communityCount > 0 && Number.isFinite(communityAverage)
-      ? { average: communityAverage, count: communityCount }
+    const communityCountBand = normaliseCommunityRatingCountBand(row.community_rating_count_band);
+    const communityAverage = Number(row.community_rounded_average);
+    const community = communityCountBand && Number.isFinite(communityAverage)
+      ? { average: communityAverage, countBand: communityCountBand }
       : null;
     const matchScore = Number(row.match_score || 0);
 
@@ -6776,7 +6890,7 @@ function buildStageOneSearchModel(query, groupedResults) {
       communityEligible: Boolean(saved?.id || community),
       artworkUrl: item.coverUrl || (saved ? getAlbumArtworkUrl(saved) : ""),
       year: String(saved?.original_release_date || saved?.release_date || item.releaseDate || "").match(/\b\d{4}\b/)?.[0] || "",
-      community: community ? { average: community.average ?? community.avg, count: community.count } : null
+      community: community ? { average: community.average ?? community.avg, countBand: community.countBand ?? community.band } : null
     };
   });
   const songs = groupedResults.songs.map((item, index) => {
@@ -6804,7 +6918,7 @@ function buildStageOneSearchModel(query, groupedResults) {
       albumTitle: album?.title || item.releaseTitle || "",
       artworkUrl: item.coverUrl || (album ? getAlbumArtworkUrl(album) : ""),
       year: String(album?.original_release_date || album?.release_date || item.releaseDate || "").match(/\b\d{4}\b/)?.[0] || "",
-      community: community ? { average: community.average ?? community.avg, count: community.count } : null
+      community: community ? { average: community.average ?? community.avg, countBand: community.countBand ?? community.band } : null
     };
   });
   return { query, artists, albums, songs };
@@ -8077,9 +8191,9 @@ function buildArtistTopTracksHtml(artistName) {
 
     const bAvg = getSongAverage(b.id);
 
-    const aScore = aAvg ? aAvg.avg * 100 + aAvg.count : 0;
+    const aScore = aAvg ? aAvg.avg * 100 + getCommunityRatingBandRank(aAvg.band) : 0;
 
-    const bScore = bAvg ? bAvg.avg * 100 + bAvg.count : 0;
+    const bScore = bAvg ? bAvg.avg * 100 + getCommunityRatingBandRank(bAvg.band) : 0;
 
     return bScore - aScore;
 
@@ -8145,7 +8259,7 @@ function buildArtistTopRatedAlbumsHtml(artistName) {
 
       const avg = getAlbumAverage(album.id);
 
-      return { ...album, avgScore: avg ? avg.avg : 0, ratingCount: avg ? avg.count : 0 };
+      return { ...album, avgScore: avg ? avg.avg : 0, ratingCountBand: avg?.band || "" };
 
     })
 
@@ -8155,7 +8269,7 @@ function buildArtistTopRatedAlbumsHtml(artistName) {
 
       if (b.avgScore !== a.avgScore) return b.avgScore - a.avgScore;
 
-      return b.ratingCount - a.ratingCount;
+      return getCommunityRatingBandRank(b.ratingCountBand) - getCommunityRatingBandRank(a.ratingCountBand);
 
     })
 
@@ -8163,7 +8277,7 @@ function buildArtistTopRatedAlbumsHtml(artistName) {
 
 
 
-  if (!rankedAlbums.length) return `<p class="small">No rated albums by this artist yet.</p>`;
+  if (!rankedAlbums.length) return `<p class="small">Awaiting 3 community ratings for this artist's albums.</p>`;
 
 
 
@@ -8173,7 +8287,7 @@ function buildArtistTopRatedAlbumsHtml(artistName) {
 
       type: "album",
 
-      meta: `⭐ ${album.avgScore.toFixed(1)} / 10 (${album.ratingCount} rating${album.ratingCount === 1 ? "" : "s"})`,
+      meta: `⭐ ${album.avgScore.toFixed(1)} / 10 (${formatCommunityRatingBand(album.ratingCountBand)})`,
 
       wrapperAttrs: `data-library-type="album" data-album-id="${album.id}"`
 
@@ -8217,7 +8331,7 @@ function buildArtistRankedTracks(savedSongs, artistData = null) {
       albumTitle: album?.title || getAlbumNameById(song.album_id) || "",
       albumYear: String(album?.original_release_date || album?.release_date || "").slice(0, 4),
       artworkUrl: album ? getAlbumArtworkUrl(album) : "",
-      community: { average: Number(average.avg), count: Number(average.count || 0) },
+      community: { average: Number(average.avg), countBand: average.band },
       personal: getPersonal(song),
       sourceSong: song
     };
@@ -8234,7 +8348,7 @@ function buildArtistRankedTracks(savedSongs, artistData = null) {
   tracksByRatingIdentity.forEach(track => { delete track.sourceSong; });
 
   const rankedTracks = [...tracksByRatingIdentity.values()]
-    .sort((a, b) => b.community.average - a.community.average || b.community.count - a.community.count || a.albumYear.localeCompare(b.albumYear) || a.albumTitle.localeCompare(b.albumTitle) || a.title.localeCompare(b.title));
+    .sort((a, b) => b.community.average - a.community.average || getCommunityRatingBandRank(b.community.countBand) - getCommunityRatingBandRank(a.community.countBand) || a.albumYear.localeCompare(b.albumYear) || a.albumTitle.localeCompare(b.albumTitle) || a.title.localeCompare(b.title));
 
   let priorDisplayedScore = null;
   let priorRank = 0;
@@ -8269,14 +8383,14 @@ function buildStageOneArtistModel({ artistName, artistDetail, artistItem, imageU
       artist: album.artist || artistName,
       releaseGroupId: album.releaseGroupId || album.release_group_id || "",
       canExclude: Boolean(isAdmin && !albumId && (album.releaseGroupId || album.release_group_id)),
-      community: average ? { average: Number(average.avg), count: Number(average.count || 0) } : null,
+      community: average ? { average: Number(average.avg), countBand: average.band } : null,
       personal: albumId ? getArtistPersonalAlbumRating(albumId) : null
     };
   });
 
   const rankedAlbums = normalizedAlbums
     .filter((album) => album.community)
-    .sort((a, b) => b.community.average - a.community.average || b.community.count - a.community.count || String(a.releaseDate || "9999").localeCompare(String(b.releaseDate || "9999")) || a.title.localeCompare(b.title));
+    .sort((a, b) => b.community.average - a.community.average || getCommunityRatingBandRank(b.community.countBand) - getCommunityRatingBandRank(a.community.countBand) || String(a.releaseDate || "9999").localeCompare(String(b.releaseDate || "9999")) || a.title.localeCompare(b.title));
 
   const rankedTracks = buildArtistRankedTracks(savedSongs, artistData);
 
@@ -8969,7 +9083,7 @@ function buildStageOneAlbumTrackModels(detail, savedAlbumId) {
     const number = Number(savedSong?.track_position || albumPosition || fallbackNumber) || fallbackNumber;
     const externalId = savedSong?.external_id || track?.recording?.id || "";
     const averageData = savedSong ? getSongAverage(savedSong.id) : null;
-    const community = averageData ? { average: Number(averageData.avg), count: Number(averageData.count || 0) } : null;
+    const community = averageData ? { average: Number(averageData.avg), countBand: averageData.band } : null;
     const personal = savedSong ? getYourSongRating(savedSong.id) : null;
     if (savedSong?.id) seenSongIds.add(Number(savedSong.id));
     if (savedSong?.external_id) seenExternalIds.add(String(savedSong.external_id));
@@ -9046,7 +9160,7 @@ function buildStageOneAlbumModel({ album, detail, albumId, artworkUrl, artist, c
     releaseDatePrecision: album?.release_date_precision || album?.releaseDatePrecision || releaseDateSource,
     trackCount: tracks.length,
     durationMs: knownDurations.length === tracks.length && tracks.length ? knownDurations.reduce((sum, value) => sum + value, 0) : null,
-    community: community ? { average: Number(community.avg), count: Number(community.count || 0) } : null,
+    community: community ? { average: Number(community.avg), countBand: community.band } : null,
     personal,
     tracks,
     backControlHtml: buildSelectedBackButton(),
@@ -12190,8 +12304,8 @@ const yourRating = song.id ? getYourSongRating(song.id) : null;
               : `<strong>${escapeHtml(albumTitle)}</strong>`}
           </div>
           <div class="bom-v1-album-ratings">
-            <div><span>Community</span><div class="bom-v1-album-community">${avgData?.count
-              ? `<strong>${avgData.avg.toFixed(1)}</strong><span>/ 10</span><small>${avgData.count} rating${avgData.count === 1 ? "" : "s"}</small>`
+            <div><span>Community</span><div class="bom-v1-album-community">${avgData?.band
+              ? `<strong>${avgData.avg.toFixed(1)}</strong><span>/ 10</span><small>${formatCommunityRatingBand(avgData.band)}</small>`
               : `<span class="bom-v1-rating-empty">${song.id ? "Awaiting 3 community ratings" : "Community rating unavailable"}</span>`}</div></div>
             <div><span>Your track rating</span><div class="bom-v1-album-personal">${buildCompactTrackRatingControl(song.id || selectedItem.savedSongId, yourRating) || "Not rated"}</div></div>
           </div>
@@ -12218,7 +12332,7 @@ const yourRating = song.id ? getYourSongRating(song.id) : null;
             const isCurrentTrack = Number(albumTrack.id) === Number(song.id || songId);
             const albumTrackAverage = getSongAverage(albumTrack.id);
             const albumTrackRating = getYourSongRating(albumTrack.id);
-            const rowContents = `<span class="bom-v1-track-album-number">${escapeHtml(albumTrack.track_position || index + 1)}</span><span class="bom-v1-track-album-title"><strong>${escapeHtml(albumTrack.title)}</strong>${isCurrentTrack ? `<small>Now viewing</small>` : ""}</span><span class="bom-v1-track-album-community">${albumTrackAverage?.count ? `${Number(albumTrackAverage.avg).toFixed(1)} <small>(${albumTrackAverage.count})</small>` : "Awaiting 3 ratings"}</span><span class="bom-v1-track-album-personal">${albumTrackRating !== null ? `${Number(albumTrackRating)}/10` : "—"}</span>`;
+            const rowContents = `<span class="bom-v1-track-album-number">${escapeHtml(albumTrack.track_position || index + 1)}</span><span class="bom-v1-track-album-title"><strong>${escapeHtml(albumTrack.title)}</strong>${isCurrentTrack ? `<small>Now viewing</small>` : ""}</span><span class="bom-v1-track-album-community">${albumTrackAverage?.band ? `${Number(albumTrackAverage.avg).toFixed(1)} <small>(${escapeHtml(albumTrackAverage.band)})</small>` : "Awaiting 3 ratings"}</span><span class="bom-v1-track-album-personal">${albumTrackRating !== null ? `${Number(albumTrackRating)}/10` : "—"}</span>`;
             return isCurrentTrack
               ? `<div class="bom-v1-track-album-row is-current" role="listitem" aria-current="true">${rowContents}</div>`
               : `<button type="button" class="bom-v1-track-album-row" role="listitem" data-library-type="song" data-song-id="${albumTrack.id}" aria-label="Open ${escapeHtml(albumTrack.title)}">${rowContents}</button>`;
@@ -12478,7 +12592,7 @@ const yourRating = song.id ? getYourSongRating(song.id) : null;
                   <div class="detail-meta-value">
                     ${
                       avg
-                        ? `⭐ ${avg.avg.toFixed(1)} / 10 (${avg.count} rating${avg.count === 1 ? "" : "s"})`
+                        ? `⭐ ${avg.avg.toFixed(1)} / 10 (${formatCommunityRatingBand(avg.band)})`
                         : "Awaiting 3 community ratings"
                     }
                   </div>
@@ -12797,7 +12911,7 @@ const trackListHtml = isStageOnePresentation() ? "" : buildTrackListHtml(detail,
 
                 <div class="detail-meta-label">Average rating</div>
 
-                <div class="detail-meta-value">${refreshedAvg ? `⭐ ${refreshedAvg.avg.toFixed(1)} / 10 (${refreshedAvg.count} rating${refreshedAvg.count === 1 ? "" : "s"})` : albumId ? "Awaiting 3 community ratings" : "Community rating unavailable"}</div>
+                <div class="detail-meta-value">${refreshedAvg ? `⭐ ${refreshedAvg.avg.toFixed(1)} / 10 (${formatCommunityRatingBand(refreshedAvg.band)})` : albumId ? "Awaiting 3 community ratings" : "Community rating unavailable"}</div>
 
                 <div class="detail-meta-label">Your rating</div>
 
@@ -13001,7 +13115,7 @@ ${renderArtistCreditLinks(song.artist || selectedItem.artist || "Unknown artist"
 
               <div class="detail-meta-label">Average rating</div>
 
-              <div class="detail-meta-value">${avgData ? `⭐ ${avgData.avg.toFixed(1)} / 10 (${avgData.count} rating${avgData.count === 1 ? "" : "s"})` : savedSong ? "Awaiting 3 community ratings" : "Community rating unavailable"}</div>
+              <div class="detail-meta-value">${avgData ? `⭐ ${avgData.avg.toFixed(1)} / 10 (${formatCommunityRatingBand(avgData.band)})` : savedSong ? "Awaiting 3 community ratings" : "Community rating unavailable"}</div>
 
               <div class="detail-meta-label">Your rating</div>
 
@@ -14068,8 +14182,8 @@ function mapQuickRateYearProjection(payload, userId) {
     external_id: row.song_external_id,
     canonical_song_id: row.canonical_song_id,
     spotify_track_id: row.spotify_track_id,
-    community_average: row.community_average,
-    community_rating_count: Number(row.community_rating_count || 0),
+    community_rounded_average: row.community_rounded_average,
+    community_rating_count_band: normaliseCommunityRatingCountBand(row.community_rating_count_band),
     weighted_score: row.weighted_score,
     is_deleted: false
   }));
@@ -14371,18 +14485,18 @@ async function openQuickRate(restoredState = null, { collectionHistoryOwned = fa
           ${discoveryListen}
           <div class="bom-quick-spotify hidden" data-quick-player></div>
         </div>` : "";
-        const communityCount = Number(entry.community_rating_count || song?.community_rating_count || 0);
-        const communityAverage = Number(entry.community_average ?? song?.community_average);
+        const communityCountBand = normaliseCommunityRatingCountBand(entry.community_rating_count_band || song?.community_rating_count_band);
+        const communityAverage = Number(entry.community_rounded_average ?? song?.community_rounded_average);
         const startsCommunitySection = isBomTracks && entryIndex === 0;
-        const startsUnratedSection = isBomTracks && communityCount === 0 && (entryIndex === 0 || Number(visibleEntries[entryIndex - 1]?.community_rating_count || 0) > 0);
+        const startsUnratedSection = isBomTracks && !communityCountBand && (entryIndex === 0 || Boolean(visibleEntries[entryIndex - 1]?.community_rating_count_band));
         const sectionHeading = startsUnratedSection
           ? `<h3 class="bom-v1-quick-section-title">Awaiting 3 Ratings <span>Community scores start at 3 members</span></h3>`
           : startsCommunitySection
-            ? `<h3 class="bom-v1-quick-section-title">Community ranking <span>Weighted by rating count</span></h3>`
+            ? `<h3 class="bom-v1-quick-section-title">Community ranking <span>Using rounded scores and rating-count bands</span></h3>`
             : "";
         const communityMeta = isBomTracks
-          ? communityCount > 0 && Number.isFinite(communityAverage)
-            ? `<small class="bom-v1-quick-community">Community ${communityAverage.toFixed(1)} · ${communityCount} rating${communityCount === 1 ? "" : "s"}</small>`
+          ? communityCountBand && Number.isFinite(communityAverage)
+            ? `<small class="bom-v1-quick-community">Community ${communityAverage.toFixed(1)} / 10 · ${escapeHtml(formatCommunityRatingBand(communityCountBand))}</small>`
             : `<small class="bom-v1-quick-community">Awaiting 3 community ratings</small>`
           : "";
         return `${sectionHeading}<article class="bom-v1-quick-row${expanded ? " is-expanded" : ""}" data-quick-entry="${entryIndex}" data-quick-identity="${escapeHtml(identity)}" tabindex="-1">
@@ -15086,7 +15200,7 @@ window.handleStarOptionClick = async function (event, button) {
 
 function getAlbumRatingCount(albumId) {
   if (isAdmin) return adminAlbumRatingCountsById.get(Number(albumId)) || 0;
-  return getAlbumAverage(albumId)?.count || 0;
+  return 0;
 
 }
 
@@ -15094,7 +15208,7 @@ function getAlbumRatingCount(albumId) {
 
 function getSongRatingCount(songId) {
   if (isAdmin) return adminSongRatingCountsById.get(Number(songId)) || 0;
-  return getSongAverage(songId)?.count || 0;
+  return 0;
 
 }
 
@@ -17399,8 +17513,8 @@ async function getGlobalTop100TracksForSpotify() {
       spotify_track_id: song.spotify_track_id,
       recording_spotify_track_id: "",
       song,
-      rating: Number(row.average_rating),
-      ratingCount: Number(row.rating_count || 0)
+      rating: Number(row.rounded_average),
+      ratingCountBand: normaliseCommunityRatingCountBand(row.rating_count_band)
     };
   });
 }
@@ -18946,7 +19060,7 @@ async function updateCurrentUserHandle() {
     .from("profiles")
     .update({ handle: newHandle })
     .eq("id", sessionSnapshot.userId)
-    .select("id, handle, member_number, created_at, is_admin, birth_year, is_founding_member")
+    .select("id, handle, member_number, created_at, is_admin, birth_year, is_founding_member, public_top_albums_enabled")
     .single();
 
   if (error) {
@@ -19107,9 +19221,9 @@ async function renderPublicProfile(profile) {
             </div>
             <div class="profile-album-rating">${isStageOnePresentation() ? "" : "⭐ "}${item.rating}/10</div>
           </div>
-        `).join("") : `<p class="small">No public ratings yet.</p>`}
+        `).join("") : `<p class="small">This member has not shared a public top ten.</p>`}
       </div>
-      <div class="profile-help-note">Public profiles show up to 10 top-rated albums and their scores. Other rating history stays private.</div>
+      <div class="profile-help-note">Top-ten album sharing is optional and private by default. When a member opts in, only up to 10 top-rated albums and their exact scores are shown; all other rating history stays private.</div>
     </div>
   `;
 
@@ -19163,6 +19277,7 @@ async function renderProfileSocialExtras() {
       <input id="profileFindHandleInput" placeholder="Find a user by handle">
       <button id="profileFindHandleBtn" type="button" class="secondary-btn">Find user</button>
       <button id="profileCopyMyLinkBtn" type="button" class="secondary-btn" data-profile-copy-link="${escapeHtml(profileUrl)}">Copy my profile link</button>
+      <button type="button" class="secondary-btn" data-open-profile-sharing-settings="true">Sharing settings</button>
     </div>
   `;
 
@@ -19225,6 +19340,14 @@ document.addEventListener("click", async (event) => {
   if (event.target.closest("#profileFindHandleBtn")) {
     const handle = document.getElementById("profileFindHandleInput")?.value || "";
     await openPublicProfileByHandle(handle);
+    return;
+  }
+
+  if (event.target.closest("[data-open-profile-sharing-settings]")) {
+    closeProfileModal();
+    showOnlySection("settingsSection");
+    syncPublicTopAlbumsSharingControls();
+    document.getElementById("publicTopAlbumsToggle")?.focus();
     return;
   }
 });
@@ -19441,7 +19564,10 @@ showOnlySection = function(targetId) {
   originalShowOnlySectionV32(targetId);
   applySectionTransition(targetId);
   if (targetId === "searchSection") clearRealShareLinkState();
-  if (targetId === "settingsSection") syncMusicSettingsReturnControl();
+  if (targetId === "settingsSection") {
+    syncMusicSettingsReturnControl();
+    syncPublicTopAlbumsSharingControls();
+  }
   setTimeout(() => {
     if (typeof updateSendToFriendVisibility === "function") updateSendToFriendVisibility();
     bindSelectedAlbumSwipe();
@@ -19612,7 +19738,9 @@ function renderProfileModalContent() {
           </div>
         `).join("") : `<p class="small">No rated albums yet.</p>`}
       </div>
-      <div class="profile-help-note">Your average uses your album and track ratings. Your public profile shows up to 10 top-rated albums and their scores; your other ratings stay private.</div>
+      <div class="profile-help-note">Your average and complete rating history remain visible only to you. ${currentProfile?.public_top_albums_enabled === true
+        ? "You have chosen to share up to 10 top-rated albums and their exact scores on your public profile."
+        : "Top-ten album sharing is private by default and currently off. You can enable it in Account settings."}</div>
     </div>
   `;
 }
