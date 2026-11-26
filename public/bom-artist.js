@@ -77,7 +77,7 @@
     const attributes = album.albumId
       ? `data-library-type="album" data-album-id="${escapeHtml(album.albumId)}"`
       : `data-artist-album-index="${album.sourceIndex}"`;
-    const community = album.community ? `${album.community.average.toFixed(1)} <small>/ 10 community</small>` : "Not rated";
+    const community = album.community ? `${album.community.average.toFixed(1)} <small>/ 10 community</small>` : album.albumId ? "Awaiting 3 ratings" : "Not yet in BOM";
     const personal = album.personal !== null ? `<span class="bom-v1-artist-album-personal">You ${album.personal} / 10</span>` : "";
     const exclude = album.canExclude
       ? `<button type="button" class="secondary-btn" data-bom-exclude-remote-album="${escapeHtml(album.sourceIndex)}">Exclude from BOM</button>`
@@ -119,7 +119,7 @@
     const tracks = currentModel.topTracks.slice(0, trackLimit);
     target.innerHTML = tracks.length
       ? tracks.map(trackRow).join("")
-      : window.BOMUI.SectionState({ title: "No rated tracks yet", message: "Community track ratings will appear here as listeners rate this artist’s music." });
+      : window.BOMUI.SectionState({ title: "Awaiting more community ratings", message: "Community track ratings appear after at least 3 members rate them." });
     if (action) {
       const canExpand = currentModel.topTracks.length > 10;
       action.hidden = !canExpand;

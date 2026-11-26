@@ -117,8 +117,8 @@ test("rating flow reuses canonical personal persistence and community chart data
   assert.match(christmas, /aria-live="polite"/);
 });
 
-test("community ranking, unrated separation, Next Unrated and filters are present", () => {
-  for (const pattern of [/Community Top 100/, /Not Yet Rated/, /data-christmas-next/, /Next unrated/, /data-christmas-group/, /data-christmas-decade/, /data-community-rated/, /data-personal-rated/]) assert.match(christmas, pattern);
+test("community ranking, threshold separation, Next Unrated and filters are present", () => {
+  for (const pattern of [/Community Top 100/, /Awaiting 3 Ratings/, /Awaiting 3 community ratings/, /3 independent member ratings/, /data-christmas-next/, /Next unrated/, /data-christmas-group/, /data-christmas-decade/, /data-community-rated/, /data-personal-rated/]) assert.match(christmas, pattern);
   assert.match(christmas, /Number\(right\.dataset\.community\) - Number\(left\.dataset\.community\)/);
   assert.match(christmas, /Number\(right\.dataset\.communityCount\) - Number\(left\.dataset\.communityCount\)/);
   assert.match(christmas, /querySelector\("\[data-christmas-rating-group\]"\)/);

@@ -20,7 +20,11 @@ const USERS = {
   two: "10000000-0000-4000-8000-000000000002",
   three: "10000000-0000-4000-8000-000000000003",
   admin: "10000000-0000-4000-8000-000000000004",
-  collision: "10000000-0000-4000-8000-000000000005"
+  collision: "10000000-0000-4000-8000-000000000005",
+  longFallback: "10000000-0000-4000-8000-000000000006",
+  cachedClient: "10000000-0000-4000-8000-000000000007",
+  legacyBackup: "10000000-0000-4000-8000-000000000008",
+  nullHandle: "10000000-0000-4000-8000-000000000009"
 };
 const CANONICAL = "20000000-0000-4000-8000-000000000001";
 
@@ -242,8 +246,14 @@ async function fixtureDatabase() {
       ($2,'two@example.com'),
       ($3,'three@example.com'),
       ($4,'admin@example.com'),
-      ($5,'bom_1000000000004000@!')
-  `, [USERS.one, USERS.two, USERS.three, USERS.admin, USERS.collision]);
+      ($5,'bom_1000000000004000@!'),
+      ($6,'Very.Long.Email.Name@example.com'),
+      ($7,'cached.member@example.com'),
+      ($8,'Backup@ex.co'),
+      ($9,null)
+  `, [USERS.one, USERS.two, USERS.three, USERS.admin, USERS.collision,
+    USERS.longFallback, USERS.cachedClient, USERS.legacyBackup,
+    USERS.nullHandle]);
   await db.query(`
     insert into public.profiles(id,handle,birth_year,is_admin,is_founding_member)
     values
@@ -251,8 +261,12 @@ async function fixtureDatabase() {
       ($2,'two.public',1981,false,false),
       ($3,'three',1982,false,false),
       ($4,'admin',1970,true,true),
-      ($5,'bom_1000000000004000',1990,false,false)
-  `, [USERS.one, USERS.two, USERS.three, USERS.admin, USERS.collision]);
+      ($5,'bom_1000000000004000',1990,false,false),
+      ($6,'verylongemailnameexa',1991,false,false),
+      ($7,'backupex.co_10000',1993,false,false),
+      ($8,null,1994,false,false)
+  `, [USERS.one, USERS.two, USERS.three, USERS.admin, USERS.collision,
+    USERS.longFallback, USERS.legacyBackup, USERS.nullHandle]);
   await db.exec(`
     insert into public.albums(id,title,artist,release_date,cover_art_url)
     values (1,'Published Album','Artist A','2000-01-01','https://img/1'),
@@ -306,6 +320,20 @@ async function asRole(db, role, userId, sql, params = []) {
   }
 }
 
+async function withinRole(db, role, userId, callback) {
+  await db.exec("begin");
+  try {
+    await db.query("select set_config('request.jwt.claim.sub',$1,true)", [userId || ""]);
+    await db.exec(`set local role ${role}`);
+    const result = await callback();
+    await db.exec("rollback");
+    return result;
+  } catch (error) {
+    await db.exec("rollback");
+    throw error;
+  }
+}
+
 async function rawRatingSnapshot(db) {
   const snapshot = {};
   for (const tableName of [
@@ -331,6 +359,7 @@ async function privateProfileMetadataSnapshot(db) {
 }
 
 test("rating privacy migrations publish only safe aggregates and enforce role isolation", async () => {
+  assert.match(additiveMigration, /lock table public\.ratings,[\s\S]*public\.song_ratings,[\s\S]*public\.historical_chart_entry_ratings,[\s\S]*public\.songs[\s\S]*in share row exclusive mode;/i);
   const db = await fixtureDatabase();
   const before = (await db.query(`select
     (select count(*) from ratings) album_count,
@@ -348,21 +377,27 @@ test("rating privacy migrations publish only safe aggregates and enforce role is
   );
   assert.deepEqual((await db.query(`
     select id,handle from profiles
-    where id in ($1,$2,$3)
+    where id in ($1,$2,$3,$4,$5)
     order by id
-  `, [USERS.one, USERS.two, USERS.collision])).rows, [
+  `, [USERS.one, USERS.two, USERS.collision, USERS.longFallback,
+    USERS.legacyBackup])).rows, [
     { id: USERS.one, handle: "bom_8000000000000001" },
     { id: USERS.two, handle: "two.public" },
-    { id: USERS.collision, handle: "bom_8000000000000005" }
+    { id: USERS.collision, handle: "bom_8000000000000005" },
+    { id: USERS.longFallback, handle: "bom_1000000000004000" },
+    { id: USERS.legacyBackup, handle: "bom_8000000000000008" }
   ]);
   assert.deepEqual((await db.query(`
     select id,handle from public_member_profiles
-    where id in ($1,$2,$3)
+    where id in ($1,$2,$3,$4,$5)
     order by id
-  `, [USERS.one, USERS.two, USERS.collision])).rows, [
+  `, [USERS.one, USERS.two, USERS.collision, USERS.longFallback,
+    USERS.legacyBackup])).rows, [
     { id: USERS.one, handle: "bom_8000000000000001" },
     { id: USERS.two, handle: "two.public" },
-    { id: USERS.collision, handle: "bom_8000000000000005" }
+    { id: USERS.collision, handle: "bom_8000000000000005" },
+    { id: USERS.longFallback, handle: "bom_1000000000004000" },
+    { id: USERS.legacyBackup, handle: "bom_8000000000000008" }
   ]);
 
   assert.deepEqual(
@@ -390,16 +425,43 @@ test("rating privacy migrations publish only safe aggregates and enforce role is
     select c.relname, c.reloptions
     from pg_class c join pg_namespace n on n.oid=c.relnamespace
     where n.nspname='public' and c.relname in (
-      'community_album_rating_summaries','community_song_rating_summaries',
-      'community_historical_chart_rating_summaries','my_song_ratings',
-      'my_historical_chart_entry_ratings','album_rating_charts',
-      'song_rating_charts','discover_album_catalogue'
+      'my_song_ratings','my_historical_chart_entry_ratings',
+      'album_rating_charts','song_rating_charts','discover_album_catalogue'
     ) order by c.relname
   `)).rows;
-  assert.equal(invokerViews.length, 8);
+  assert.equal(invokerViews.length, 5);
   invokerViews.forEach((view) => assert.ok(
     view.reloptions?.includes("security_invoker=true"), view.relname
   ));
+
+  const communityProjectionTables = (await db.query(`
+    select c.relname, c.relkind, c.relrowsecurity
+    from pg_class c join pg_namespace n on n.oid=c.relnamespace
+    where n.nspname='public' and c.relname in (
+      'community_album_rating_summaries','community_song_rating_summaries',
+      'community_historical_chart_rating_summaries'
+    ) order by c.relname
+  `)).rows;
+  assert.equal(communityProjectionTables.length, 3);
+  communityProjectionTables.forEach((projection) => {
+    assert.equal(projection.relkind, "r", projection.relname);
+    assert.equal(projection.relrowsecurity, true, projection.relname);
+  });
+  assert.deepEqual((await db.query(`select
+    to_regclass('private.album_rating_community_summary') album,
+    to_regclass('private.song_rating_community_summary') song,
+    to_regclass('private.historical_chart_rating_community_summary') historical
+  `)).rows[0], { album: null, song: null, historical: null });
+  assert.deepEqual((await db.query(`
+    select indexname from pg_indexes
+    where schemaname='public' and indexname in (
+      'community_song_rating_summaries_canonical_idx',
+      'community_song_rating_summaries_song_idx'
+    ) order by indexname
+  `)).rows.map((row) => row.indexname), [
+    "community_song_rating_summaries_canonical_idx",
+    "community_song_rating_summaries_song_idx"
+  ]);
 
   assert.equal((await db.query(`select
     has_function_privilege('anon',
@@ -497,9 +559,24 @@ test("rating privacy migrations publish only safe aggregates and enforce role is
   const publicAlbums = await asRole(db, "anon", null,
     "select album_id,average_rating,rating_count from community_album_rating_summaries");
   assert.equal(publicAlbums.rows.length, 1);
+  for (const [role, userId] of [
+    ["anon", null],
+    ["authenticated", USERS.one]
+  ]) {
+    for (const statement of [
+      "insert into community_album_rating_summaries(album_id,average_rating,rating_count) values(3,1,3)",
+      "update community_album_rating_summaries set average_rating=1",
+      "delete from community_album_rating_summaries"
+    ]) {
+      await assert.rejects(
+        asRole(db, role, userId, statement),
+        /permission denied|row-level security/i
+      );
+    }
+  }
   const publicProfiles = await asRole(db, "anon", null,
     "select * from public_member_profiles order by handle");
-  assert.equal(publicProfiles.rows.length, 5);
+  assert.equal(publicProfiles.rows.length, 8);
   assert.ok(publicProfiles.fields.every((field) =>
     !["birth_year", "is_admin", "created_at"].includes(field.name)));
 
@@ -671,6 +748,76 @@ test("rating privacy migrations publish only safe aggregates and enforce role is
   const servicePrivateHelper = await asRole(db, "service_role", null,
     "select private.christmas_number_one_results(2026::smallint) payload");
   assert.deepEqual(servicePrivateHelper.rows[0].payload, { unreleased: true });
+
+  const cachedInsert = await withinRole(
+    db, "authenticated", USERS.cachedClient, async () => {
+      const privateRow = await db.query(`
+        insert into profiles(id,handle,birth_year)
+        values($1,'cached.memberexample.com',1992)
+        returning handle
+      `, [USERS.cachedClient]);
+      const publicRow = await db.query(
+        "select handle from public_member_profiles where id=$1",
+        [USERS.cachedClient]
+      );
+      return { privateRows: privateRow.rows, publicRows: publicRow.rows };
+    }
+  );
+  assert.deepEqual(cachedInsert, {
+    privateRows: [{ handle: "bom_8000000000000007" }],
+    publicRows: [{ handle: "bom_8000000000000007" }]
+  });
+
+  const cachedUpdate = await withinRole(
+    db, "authenticated", USERS.two, async () => {
+      const privateRow = await db.query(`
+        update profiles set handle='twoexamplecom'
+        where id=$1 returning handle
+      `, [USERS.two]);
+      const publicRow = await db.query(
+        "select handle from public_member_profiles where id=$1", [USERS.two]
+      );
+      return { privateRows: privateRow.rows, publicRows: publicRow.rows };
+    }
+  );
+  assert.deepEqual(cachedUpdate, {
+    privateRows: [{ handle: "bom_8000000000000002" }],
+    publicRows: [{ handle: "bom_8000000000000002" }]
+  });
+
+  const cachedBackupUpdate = await withinRole(
+    db, "authenticated", USERS.two, async () => {
+      const privateRow = await db.query(`
+        update profiles set handle='twoexample.com_10000'
+        where id=$1 returning handle
+      `, [USERS.two]);
+      const publicRow = await db.query(
+        "select handle from public_member_profiles where id=$1", [USERS.two]
+      );
+      return { privateRows: privateRow.rows, publicRows: publicRow.rows };
+    }
+  );
+  assert.deepEqual(cachedBackupUpdate, {
+    privateRows: [{ handle: "bom_8000000000000002" }],
+    publicRows: [{ handle: "bom_8000000000000002" }]
+  });
+
+  const nullHandleUpdate = await withinRole(
+    db, "authenticated", USERS.nullHandle, async () => {
+      const privateRow = await db.query(`
+        update profiles set handle=null where id=$1 returning handle
+      `, [USERS.nullHandle]);
+      const publicRow = await db.query(
+        "select handle from public_member_profiles where id=$1",
+        [USERS.nullHandle]
+      );
+      return { privateRows: privateRow.rows, publicRows: publicRow.rows };
+    }
+  );
+  assert.deepEqual(nullHandleUpdate, {
+    privateRows: [{ handle: null }],
+    publicRows: [{ handle: null }]
+  });
 
   const topAlbums = await asRole(db, "anon", null,
     "select * from get_public_profile_top_albums($1)", [USERS.one]);

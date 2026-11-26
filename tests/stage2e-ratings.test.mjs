@@ -60,6 +60,19 @@ test("Albums and tracks clearly expose personal and community scores", () => {
   assert.match(tracks, /<small>You<\/small><strong>10<\/strong>/);
 });
 
+test("personal scores remain visible while a low-data community score explains the threshold", () => {
+  const ui = loadRatingsUI();
+  const output = ui.render({
+    authenticated: true,
+    albums: [{ id: 1, title: "Owner rated", artist: "Artist", year: "2000", artworkUrl: "", personal: 9, community: null }],
+    tracks: []
+  }, "albums");
+
+  assert.match(output, /<small>You<\/small><strong>9<\/strong>/);
+  assert.match(output, /<small>Community<\/small><strong>3 ratings needed<\/strong>/);
+  assert.match(output, /Community score appears after 3 members rate this/);
+});
+
 test("Ratings controls support collection-scale filtering and sorting", () => {
   assert.match(ratings, /data-bom-ratings-query/);
   assert.match(ratings, /data-bom-ratings-minimum/);

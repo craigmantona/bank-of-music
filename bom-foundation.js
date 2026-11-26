@@ -44,7 +44,7 @@
     CommunityRating({ average = null, count = 0 } = {}) {
       const score = Number(average);
       const hasScore = average !== null && average !== "" && Number.isFinite(score);
-      return `<span class="bom-v1-community-rating">${hasScore ? `${score.toFixed(1)} / 10` : "Not rated"}${count ? ` · ${Number(count).toLocaleString()} rating${Number(count) === 1 ? "" : "s"}` : ""}</span>`;
+      return `<span class="bom-v1-community-rating">${hasScore ? `${score.toFixed(1)} / 10` : "Awaiting 3 community ratings"}${count ? ` · ${Number(count).toLocaleString()} rating${Number(count) === 1 ? "" : "s"}` : ""}</span>`;
     },
     PersonalRating({ value = null, label = "Your rating" } = {}) {
       const score = Number(value);
@@ -74,7 +74,7 @@
         <div class="bom-v1-music-card-art">${artwork}</div>
         <h3>${escapeHtml(title)}</h3>
         ${artist ? `<button type="button" class="bom-v1-music-card-artist" data-bom-discover-artist="${escapeHtml(artist)}">${escapeHtml(artist)}</button>` : ""}
-        <div class="bom-v1-music-card-foot"><span>${escapeHtml(year)}</span><span>${hasScore ? `${score.toFixed(1)} <small>/ 10</small>` : "Not rated"}</span></div>
+        <div class="bom-v1-music-card-foot"><span>${escapeHtml(year)}</span><span>${hasScore ? `${score.toFixed(1)} <small>/ 10</small>` : "Awaiting 3 ratings"}</span></div>
       </article>`;
     }
   });

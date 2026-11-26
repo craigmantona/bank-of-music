@@ -89,8 +89,8 @@ test("Charts render scannable album and track rankings with useful context", () 
 test("Charts include loading, empty and retryable error states", () => {
   const ui = loadChartsUI();
   assert.match(ui.renderLoading(), /aria-busy="true"/);
-  assert.match(ui.render({ albums: [], tracks: [] }, "albums"), /No rated albums yet/);
-  assert.match(ui.render({ albums: [], tracks: [] }, "tracks"), /No rated tracks yet/);
+  assert.match(ui.render({ albums: [], tracks: [] }, "albums"), /at least 3 members have rated an album/);
+  assert.match(ui.render({ albums: [], tracks: [] }, "tracks"), /at least 3 members have rated a track/);
   assert.match(ui.renderError(), /The charts couldn’t load/);
   assert.match(ui.renderError(), /Try again/);
   assert.match(app, /refreshCharts: \(\) => loadCharts\(\)/);

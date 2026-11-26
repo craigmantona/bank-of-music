@@ -1,8 +1,8 @@
 begin;
 
--- Persist only thresholded community summaries. Application roles never receive
--- privileges on these tables; the public projections below expose a deliberately
--- small, non-identifying shape.
+-- Persist only thresholded, non-identifying community projections. These
+-- public tables are the complete app-role contract: no parallel exact summary
+-- exists in a hidden schema that could bypass this boundary later.
 create schema if not exists private;
 
 -- Existing private functions historically relied on the schema being hidden,
@@ -29,15 +29,15 @@ create index if not exists song_ratings_canonical_user_aggregate_idx
   on public.song_ratings (canonical_song_id, user_id, created_at desc, id desc)
   where canonical_song_id is not null;
 
-create table private.album_rating_community_summary (
+create table public.community_album_rating_summaries (
   album_id bigint primary key references public.albums(id) on delete cascade,
   average_rating numeric not null check (average_rating between 0 and 10),
   rating_count bigint not null check (rating_count >= 3)
 );
 
-create table private.song_rating_community_summary (
-  identity_key text primary key check (
-    identity_key like 'canonical:%' or identity_key like 'song:%'
+create table public.community_song_rating_summaries (
+  rating_key text primary key check (
+    rating_key like 'canonical:%' or rating_key like 'song:%'
   ),
   canonical_song_id uuid references public.canonical_recordings(id) on delete cascade,
   song_id bigint references public.songs(id) on delete cascade,
@@ -49,41 +49,48 @@ create table private.song_rating_community_summary (
   )
 );
 
-create table private.historical_chart_rating_community_summary (
+create index community_song_rating_summaries_canonical_idx
+  on public.community_song_rating_summaries (canonical_song_id)
+  where canonical_song_id is not null;
+create index community_song_rating_summaries_song_idx
+  on public.community_song_rating_summaries (song_id)
+  where song_id is not null;
+
+create table public.community_historical_chart_rating_summaries (
   chart_entry_id bigint primary key
     references public.quick_rate_collection_tracks(id) on delete cascade,
   average_rating numeric not null check (average_rating between 0 and 10),
   rating_count bigint not null check (rating_count >= 3)
 );
 
-alter table private.album_rating_community_summary enable row level security;
-alter table private.song_rating_community_summary enable row level security;
-alter table private.historical_chart_rating_community_summary enable row level security;
+alter table public.community_album_rating_summaries enable row level security;
+alter table public.community_song_rating_summaries enable row level security;
+alter table public.community_historical_chart_rating_summaries enable row level security;
 
 create policy "Thresholded album summaries are readable"
-  on private.album_rating_community_summary
+  on public.community_album_rating_summaries
   for select to anon, authenticated using (true);
 create policy "Thresholded song summaries are readable"
-  on private.song_rating_community_summary
+  on public.community_song_rating_summaries
   for select to anon, authenticated using (true);
 create policy "Thresholded historical summaries are readable"
-  on private.historical_chart_rating_community_summary
+  on public.community_historical_chart_rating_summaries
   for select to anon, authenticated using (true);
 
-revoke all on table private.album_rating_community_summary
+revoke all on table public.community_album_rating_summaries
   from public, anon, authenticated;
-revoke all on table private.song_rating_community_summary
+revoke all on table public.community_song_rating_summaries
   from public, anon, authenticated;
-revoke all on table private.historical_chart_rating_community_summary
+revoke all on table public.community_historical_chart_rating_summaries
   from public, anon, authenticated;
-grant all on table private.album_rating_community_summary to service_role;
-grant all on table private.song_rating_community_summary to service_role;
-grant all on table private.historical_chart_rating_community_summary to service_role;
-grant select on table private.album_rating_community_summary
+grant all on table public.community_album_rating_summaries to service_role;
+grant all on table public.community_song_rating_summaries to service_role;
+grant all on table public.community_historical_chart_rating_summaries to service_role;
+grant select on table public.community_album_rating_summaries
   to anon, authenticated;
-grant select on table private.song_rating_community_summary
+grant select on table public.community_song_rating_summaries
   to anon, authenticated;
-grant select on table private.historical_chart_rating_community_summary
+grant select on table public.community_historical_chart_rating_summaries
   to anon, authenticated;
 
 create or replace function private.song_rating_identity(
@@ -122,7 +129,7 @@ begin
     pg_catalog.hashtextextended('bom:album-rating:' || p_album_id::text, 0)
   );
 
-  insert into private.album_rating_community_summary (
+  insert into public.community_album_rating_summaries (
     album_id, average_rating, rating_count
   )
   select
@@ -141,7 +148,7 @@ begin
     rating_count = excluded.rating_count;
 
   if not found then
-    delete from private.album_rating_community_summary
+    delete from public.community_album_rating_summaries
     where album_id = p_album_id;
   end if;
 end;
@@ -173,8 +180,8 @@ begin
     pg_catalog.hashtextextended('bom:song-rating:' || p_identity_key, 0)
   );
 
-  insert into private.song_rating_community_summary (
-    identity_key, canonical_song_id, song_id, average_rating, rating_count
+  insert into public.community_song_rating_summaries (
+    rating_key, canonical_song_id, song_id, average_rating, rating_count
   )
   with candidates as (
     select
@@ -208,15 +215,15 @@ begin
     count(*)::bigint
   from effective
   having count(*) >= 3
-  on conflict (identity_key) do update set
+  on conflict (rating_key) do update set
     canonical_song_id = excluded.canonical_song_id,
     song_id = excluded.song_id,
     average_rating = excluded.average_rating,
     rating_count = excluded.rating_count;
 
   if not found then
-    delete from private.song_rating_community_summary
-    where identity_key = p_identity_key;
+    delete from public.community_song_rating_summaries
+    where rating_key = p_identity_key;
   end if;
 end;
 $$;
@@ -235,7 +242,7 @@ begin
     pg_catalog.hashtextextended('bom:historical-rating:' || p_chart_entry_id::text, 0)
   );
 
-  insert into private.historical_chart_rating_community_summary (
+  insert into public.community_historical_chart_rating_summaries (
     chart_entry_id, average_rating, rating_count
   )
   select
@@ -250,7 +257,7 @@ begin
     rating_count = excluded.rating_count;
 
   if not found then
-    delete from private.historical_chart_rating_community_summary
+    delete from public.community_historical_chart_rating_summaries
     where chart_entry_id = p_chart_entry_id;
   end if;
 end;
@@ -382,8 +389,18 @@ grant execute on function private.refresh_album_rating_community_summary(bigint)
 grant execute on function private.refresh_song_rating_community_summary(text) to service_role;
 grant execute on function private.refresh_historical_chart_rating_community_summary(bigint) to service_role;
 
+-- Keep the initial snapshot and the trigger hand-off atomic. These locks block
+-- source-row and song-identity writes until the migration commits, so a cohort
+-- cannot cross the publication threshold between seeding and trigger install.
+-- Reads remain available throughout the migration.
+lock table public.ratings,
+  public.song_ratings,
+  public.historical_chart_entry_ratings,
+  public.songs
+in share row exclusive mode;
+
 -- Seed the persisted summaries from existing rows without rewriting any rating.
-insert into private.album_rating_community_summary (
+insert into public.community_album_rating_summaries (
   album_id, average_rating, rating_count
 )
 select
@@ -401,8 +418,8 @@ from (
 group by effective.album_id
 having count(*) >= 3;
 
-insert into private.song_rating_community_summary (
-  identity_key, canonical_song_id, song_id, average_rating, rating_count
+insert into public.community_song_rating_summaries (
+  rating_key, canonical_song_id, song_id, average_rating, rating_count
 )
 with candidates as (
   select
@@ -445,7 +462,7 @@ where effective.canonical_song_id is not null or effective.song_id is not null
 group by effective.canonical_song_id, effective.song_id
 having count(*) >= 3;
 
-insert into private.historical_chart_rating_community_summary (
+insert into public.community_historical_chart_rating_summaries (
   chart_entry_id, average_rating, rating_count
 )
 select
@@ -481,29 +498,6 @@ drop trigger if exists rating_community_historical_changed
 create trigger rating_community_historical_changed
 after insert or update or delete on public.historical_chart_entry_ratings
 for each row execute function private.rating_community_historical_changed();
-
-create or replace view public.community_album_rating_summaries
-with (security_invoker = true, security_barrier = true)
-as
-select album_id, average_rating, rating_count
-from private.album_rating_community_summary;
-
-create or replace view public.community_song_rating_summaries
-with (security_invoker = true, security_barrier = true)
-as
-select
-  identity_key as rating_key,
-  canonical_song_id,
-  song_id,
-  average_rating,
-  rating_count
-from private.song_rating_community_summary;
-
-create or replace view public.community_historical_chart_rating_summaries
-with (security_invoker = true, security_barrier = true)
-as
-select chart_entry_id, average_rating, rating_count
-from private.historical_chart_rating_community_summary;
 
 -- These caller-specific views provide personal context without granting access
 -- to the raw tables. auth.uid() remains the caller's JWT identity in a view.
@@ -624,6 +618,97 @@ create policy "Public member profile fields are readable"
   on public.public_member_profiles
   for select to anon, authenticated using (true);
 
+-- Normalize legacy automatically generated handles at the database boundary,
+-- including writes from cached clients.
+create or replace function private.sanitize_profile_handle()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  legacy_fallback_20 text;
+  legacy_fallback_24 text;
+  legacy_backup_20 text;
+  legacy_backup_24 text;
+  replacement_handle text;
+begin
+  select
+    nullif(
+      left(
+        regexp_replace(lower(auth_user.email), '[^a-z0-9_]', '', 'g'),
+        20
+      ),
+      ''
+    ),
+    nullif(
+      left(
+        regexp_replace(lower(auth_user.email), '[^a-z0-9_.]', '', 'g'),
+        24
+      ),
+      ''
+    )
+  into legacy_fallback_20, legacy_fallback_24
+  from auth.users auth_user
+  where auth_user.id = new.id
+    and auth_user.email is not null;
+
+  if legacy_fallback_20 is null and legacy_fallback_24 is null then
+    return new;
+  end if;
+
+  legacy_backup_20 := left(
+    legacy_fallback_20 || '_' || left(replace(new.id::text, '-', ''), 5),
+    20
+  );
+  legacy_backup_24 := left(
+    legacy_fallback_24 || '_' || left(replace(new.id::text, '-', ''), 5),
+    24
+  );
+
+  if new.handle is distinct from legacy_fallback_20
+    and new.handle is distinct from legacy_fallback_24
+    and new.handle is distinct from legacy_backup_20
+    and new.handle is distinct from legacy_backup_24 then
+    return new;
+  end if;
+
+  select candidate.handle
+  into replacement_handle
+  from (
+    values
+      (1, 'bom_' || left(replace(new.id::text, '-', ''), 16)),
+      (2, 'bom_' || right(replace(new.id::text, '-', ''), 16)),
+      (3, 'bom_' || left(md5(new.id::text || ':bom-profile'), 16))
+  ) as candidate(priority, handle)
+  where candidate.handle is distinct from new.handle
+    and not exists (
+      select 1
+      from public.profiles other_profile
+      where other_profile.id <> new.id
+        and other_profile.handle = candidate.handle
+    )
+  order by candidate.priority
+  limit 1;
+
+  if replacement_handle is null then
+    raise exception 'Unable to allocate privacy-safe member handle'
+      using errcode = '23505';
+  end if;
+
+  new.handle := replacement_handle;
+  return new;
+end;
+$$;
+
+revoke all on function private.sanitize_profile_handle()
+  from public, anon, authenticated;
+
+drop trigger if exists sanitize_profile_handle on public.profiles;
+create trigger sanitize_profile_handle
+before insert or update on public.profiles
+for each row execute function private.sanitize_profile_handle();
+
 create or replace function private.sync_public_member_profile()
 returns trigger
 language plpgsql
@@ -657,65 +742,38 @@ create trigger sync_public_member_profile
 after insert or update or delete on public.profiles
 for each row execute function private.sync_public_member_profile();
 
--- Historical clients derived a fallback handle directly from the member's
--- email address. Replace only exact matches for that legacy transform before
--- publishing the public projection. Candidate handles are deterministic,
--- contain no email material, fit the current 20-character limit, and try
--- independent UUID-derived alternatives. If all alternatives collide, abort
--- the transaction rather than publishing the email-derived handle.
-do $$
-declare
-  matched_profile record;
-  replacement_handle text;
-begin
-  for matched_profile in
-    select profile.id, profile.handle
-    from public.profiles profile
-    join auth.users auth_user on auth_user.id = profile.id
-    where auth_user.email is not null
-      and nullif(
-        left(
-          regexp_replace(lower(auth_user.email), '[^a-z0-9_.]', '', 'g'),
-          24
-        ),
-        ''
-      ) is not null
-      and profile.handle = left(
+-- Run existing profiles through the same ongoing guard before publishing the
+-- initial projection. Recognise both historical client transforms; only an
+-- exact fallback derived from the profile owner's current email is changed.
+update public.profiles profile
+set handle = profile.handle
+from auth.users auth_user
+where auth_user.id = profile.id
+  and auth_user.email is not null
+  and (
+    profile.handle = left(
+      regexp_replace(lower(auth_user.email), '[^a-z0-9_]', '', 'g'),
+      20
+    )
+    or profile.handle = left(
+      regexp_replace(lower(auth_user.email), '[^a-z0-9_.]', '', 'g'),
+      24
+    )
+    or profile.handle = left(
+      left(
+        regexp_replace(lower(auth_user.email), '[^a-z0-9_]', '', 'g'),
+        20
+      ) || '_' || left(replace(profile.id::text, '-', ''), 5),
+      20
+    )
+    or profile.handle = left(
+      left(
         regexp_replace(lower(auth_user.email), '[^a-z0-9_.]', '', 'g'),
         24
-      )
-    order by profile.id
-  loop
-    select candidate.handle
-    into replacement_handle
-    from (
-      values
-        (1, 'bom_' || left(replace(matched_profile.id::text, '-', ''), 16)),
-        (2, 'bom_' || right(replace(matched_profile.id::text, '-', ''), 16)),
-        (3, 'bom_' || left(md5(matched_profile.id::text || ':bom-profile'), 16))
-    ) as candidate(priority, handle)
-    where candidate.handle is distinct from matched_profile.handle
-      and not exists (
-      select 1
-      from public.profiles other_profile
-      where other_profile.id <> matched_profile.id
-        and other_profile.handle = candidate.handle
+      ) || '_' || left(replace(profile.id::text, '-', ''), 5),
+      24
     )
-    order by candidate.priority
-    limit 1;
-
-    if replacement_handle is null then
-      raise exception 'Unable to allocate privacy-safe member handle'
-        using errcode = '23505';
-    end if;
-
-    update public.profiles
-    set handle = replacement_handle
-    where id = matched_profile.id
-      and handle = matched_profile.handle;
-  end loop;
-end;
-$$;
+  );
 
 insert into public.public_member_profiles (
   id, handle, member_number, is_founding_member

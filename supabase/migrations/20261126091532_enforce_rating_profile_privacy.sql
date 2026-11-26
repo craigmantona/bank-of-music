@@ -219,9 +219,9 @@ alter default privileges for role postgres in schema public
 
 comment on table public.public_member_profiles is
   'Persisted allowlist of profile fields intended for public member pages.';
-comment on view public.community_album_rating_summaries is
+comment on table public.community_album_rating_summaries is
   'Thresholded community album statistics; cohorts below three members are absent.';
-comment on view public.community_song_rating_summaries is
+comment on table public.community_song_rating_summaries is
   'Thresholded canonical-or-legacy song statistics with one contribution per member.';
 
 commit;

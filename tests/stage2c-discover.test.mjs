@@ -147,7 +147,7 @@ test("Discover view model includes artwork, reliable year and community rating",
   assert.match(app, /BOMAlbumUI\?\.formatReleaseDate/);
   assert.match(foundation, /AlbumCard\(\{ id, title, artist = "", artworkUrl = "", year = "", community = null \}/);
   assert.match(foundation, /Artwork unavailable/);
-  assert.match(foundation, /Not rated/);
+  assert.match(foundation, /Awaiting 3 community ratings/);
 });
 
 test("Discover renders recommendation reasons, long titles and low-data states", () => {
@@ -159,7 +159,7 @@ test("Discover renders recommendation reasons, long titles and low-data states",
   };
   const window = {
     BOMUI: {
-      AlbumCard(album) { return `<article>${album.title}|${album.artist}|${album.year}|${album.community?.average ?? "Not rated"}|${album.artworkUrl || "Artwork unavailable"}</article>`; },
+      AlbumCard(album) { return `<article>${album.title}|${album.artist}|${album.year}|${album.community?.average ?? "Awaiting 3 community ratings"}|${album.artworkUrl || "Artwork unavailable"}</article>`; },
       SectionState({ title, message, actionLabel }) { return `<div>${title}|${message}|${actionLabel}</div>`; }
     },
     addEventListener() {}, setTimeout() {}, history: { state: null, replaceState() {}, pushState() {} }, location: { href: "http://localhost/" }
@@ -170,7 +170,7 @@ test("Discover renders recommendation reasons, long titles and low-data states",
   assert.ok(rendered.indexOf("Your next listen") < rendered.indexOf("Because you rated"));
   assert.match(rendered, /Because you rated <strong>The Masterplan<\/strong> 10 \/ 10/);
   assert.match(rendered, new RegExp(longTitle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
-  assert.match(rendered, /Not rated/);
+  assert.match(rendered, /Awaiting 3 community ratings/);
   assert.match(rendered, /Artwork unavailable/);
   assert.match(window.BOMDiscoverUI.render({ authenticated: true, groups: [], general: [] }), /Your next record is waiting/);
   assert.match(window.BOMDiscoverUI.render({ authenticated: false, groups: [], general: [] }), /Sign in to make Discover yours/);

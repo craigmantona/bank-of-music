@@ -150,6 +150,8 @@ test("public profiles expose only the safe projection and fixed top-ten RPC", ()
   assert.doesNotMatch(publicProfileBlock, /avatar_url|\bbio\b/);
   assert.match(renderProfile, /rpc\("get_public_profile_top_albums", \{\s*p_profile_id: profile\.id/);
   assert.doesNotMatch(renderProfile, /from\("ratings"\)|birth_year|is_admin/);
+  assert.match(renderProfile, /Public profiles show up to 10 top-rated albums and their scores/);
+  assert.match(app, /Your public profile shows up to 10 top-rated albums and their scores; your other ratings stay private/);
   assert.match(fallback, /currentUser\?\.id/);
   assert.match(fallback, /replace\(\/\[\^a-f0-9\]\/gi, ""\)\.slice\(0, 16\)/);
   assert.match(fallback, /return `bom_\$\{stableId \|\| "member"\}`/);

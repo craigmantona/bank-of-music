@@ -32,8 +32,8 @@
     return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(Date.UTC(Number(year), Number(month) - 1, Number(day))));
   }
 
-  function communityRating(rating) {
-    if (!rating || !Number.isFinite(rating.average)) return '<span class="bom-v1-rating-empty">Not rated</span>';
+  function communityRating(rating, { eligible = true } = {}) {
+    if (!rating || !Number.isFinite(rating.average)) return `<span class="bom-v1-rating-empty">${eligible ? "Awaiting 3 community ratings" : "Community rating unavailable"}</span>`;
     return `<strong>${rating.average.toFixed(1)}</strong><span>/ 10</span>${rating.count ? `<small>${rating.count.toLocaleString()} rating${rating.count === 1 ? "" : "s"}</small>` : ""}`;
   }
 
@@ -43,7 +43,7 @@
       <div class="track-col-number">${escapeHtml(track.number)}</div>
       <div class="track-col-title"><button type="button" class="bom-v1-track-open" data-library-type="song" data-song-id="${escapeHtml(track.songId || "")}" aria-label="Open ${escapeHtml(track.title)}"><strong>${escapeHtml(track.title)}</strong>${track.isManual ? '<small>Manual track</small>' : ""}</button><span class="spotify-now-playing-status" data-spotify-now-playing-status role="status" aria-live="polite" aria-atomic="true" aria-hidden="true"><span class="spotify-now-playing-equaliser" aria-hidden="true"><span></span><span></span><span></span></span><span data-spotify-playback-label>Now Playing</span></span>${track.artistControlHtml ? `<small class="bom-v1-track-artists">${track.artistControlHtml}</small>` : ""}</div>
       <div class="bom-v1-track-time" data-label="Time">${duration(track.durationMs)}</div>
-      <div class="track-col-average" data-label="Community" ${track.community ? `title="${track.community.count} community rating${track.community.count === 1 ? "" : "s"}" aria-label="${track.community.average.toFixed(1)} out of 10 from ${track.community.count} community rating${track.community.count === 1 ? "" : "s"}"` : 'aria-label="No community ratings"'}>${track.community ? `<strong>${track.community.average.toFixed(1)}</strong><span> / 10</span>` : "—"}</div>
+      <div class="track-col-average" data-label="Community" ${track.community ? `title="${track.community.count} community rating${track.community.count === 1 ? "" : "s"}" aria-label="${track.community.average.toFixed(1)} out of 10 from ${track.community.count} community rating${track.community.count === 1 ? "" : "s"}"` : track.songId ? 'title="Community score appears after 3 members rate this track" aria-label="Awaiting 3 community ratings"' : 'aria-label="Community rating unavailable"'}>${track.community ? `<strong>${track.community.average.toFixed(1)}</strong><span> / 10</span>` : track.songId ? "Awaiting 3 ratings" : "Unavailable"}</div>
       <div class="track-col-your-rating${track.personal !== null ? " has-rating" : ""}" data-label="You"><span class="bom-v1-track-rating-slot">${track.ratingControlHtml || `<span class="bom-v1-track-personal-value">${track.personal !== null ? `<strong>${track.personal}</strong><span> / 10</span>` : "—"}</span>`}</span></div>
       <div class="track-col-actions">
         ${track.spotifyControlHtml || '<span class="track-spotify-link is-unavailable" aria-disabled="true">Spotify link unavailable</span>'}
@@ -88,7 +88,7 @@
           <div class="bom-v1-album-artist">${model.artistControlHtml || escapeHtml(model.artist)}</div>
           <div class="bom-v1-album-meta">${meta}</div>
           <div class="bom-v1-album-ratings">
-            <div><span>Community</span><div class="bom-v1-album-community">${communityRating(model.community)}</div></div>
+            <div><span>Community</span><div class="bom-v1-album-community">${communityRating(model.community, { eligible: Boolean(model.albumId) })}</div></div>
             <div><span>Your album rating</span><div class="bom-v1-album-personal">${model.albumRatingControlHtml || "Not rated"}</div></div>
           </div>
           <div class="bom-v1-album-actions">${model.providerControlHtml || ""}${model.shareControlHtml || ""}</div>

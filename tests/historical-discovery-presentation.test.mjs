@@ -13,7 +13,7 @@ test("historical songs distinguish canonical community ratings from personal rat
   assert.match(discover, /communityRatingCount/);
   assert.match(discover, /communityAverage/);
   assert.match(discover, /community rating/);
-  assert.match(discover, /No community ratings yet/);
+  assert.match(discover, /Awaiting 3 community ratings/);
   assert.match(discover, /Your rating/);
   assert.match(styles, /\.bom-v1-history-ratings \.bom-v1-history-community/);
   const mapping = app.match(/numberOnes: resolvedRows\.map[\s\S]*?\n      \}\)/)?.[0] || "";

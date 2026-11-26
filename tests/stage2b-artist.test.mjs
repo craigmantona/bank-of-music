@@ -44,6 +44,8 @@ test("Discography supports release, community and personal ordering", () => {
   assert.match(artist, /value="personal">Highest personally rated/);
   assert.match(artist, /data-library-type="album"/);
   assert.match(artist, /data-artist-album-index/);
+  assert.match(artist, /Awaiting 3 ratings/);
+  assert.match(artist, /at least 3 members rate them/);
 });
 
 test("only admins can exclude uncatalogued MusicBrainz albums from artist cards", () => {

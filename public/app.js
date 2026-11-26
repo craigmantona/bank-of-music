@@ -2522,7 +2522,7 @@ function renderProfileModalContent() {
 
      <div class="profile-help-note">
 
-       Your public display name is your handle. Your email is not shown in the main app header.
+       Your public display name is your handle. Your email is not shown. Your public profile shows up to 10 top-rated albums and their scores; your other ratings stay private.
 
      </div>
 
@@ -3361,12 +3361,12 @@ const yourRating = yourRatingRow ? Number(yourRatingRow.rating) : null;
         averageEl.title = `${count} community rating${count === 1 ? "" : "s"}`;
         averageEl.setAttribute("aria-label", `${avgData.avg.toFixed(1)} out of 10 from ${count} community rating${count === 1 ? "" : "s"}`);
       } else {
-        averageEl.textContent = "—";
+        averageEl.textContent = "Awaiting 3 ratings";
         averageEl.removeAttribute("title");
-        averageEl.setAttribute("aria-label", "No community ratings");
+        averageEl.setAttribute("aria-label", "Awaiting 3 community ratings");
       }
     } else {
-      averageEl.textContent = avgData ? `⭐ ${avgData.avg.toFixed(1)} / 10` : "No ratings";
+      averageEl.textContent = avgData ? `⭐ ${avgData.avg.toFixed(1)} / 10` : "Awaiting 3 community ratings";
     }
 
   }
@@ -5450,7 +5450,7 @@ function renderLibrary() {
 
               ? `⭐ ${avgData.avg.toFixed(1)} / 10 (${avgData.count} rating${avgData.count === 1 ? "" : "s"})`
 
-              : "No ratings yet",
+              : "Awaiting 3 community ratings",
 
             extra: yourRating !== null ? `<div class="poster-your-rating">Your rating: ${yourRating}/10</div>` : ""
 
@@ -5493,7 +5493,7 @@ const yourRating = getYourSongRating(song.id);
 
               albumName ? `Album: ${escapeHtml(albumName)}` : "",
 
-              avgData ? `⭐ ${avgData.avg.toFixed(1)} / 10 (${avgData.count} rating${avgData.count === 1 ? "" : "s"})` : "No ratings yet"
+              avgData ? `⭐ ${avgData.avg.toFixed(1)} / 10 (${avgData.count} rating${avgData.count === 1 ? "" : "s"})` : "Awaiting 3 community ratings"
 
             ].filter(Boolean).join("<br>"),
 
@@ -6773,6 +6773,7 @@ function buildStageOneSearchModel(query, groupedResults) {
       index,
       savedAlbumId: saved?.id || item.savedAlbumId || "",
       albumId: saved?.id || item.albumId || "",
+      communityEligible: Boolean(saved?.id || community),
       artworkUrl: item.coverUrl || (saved ? getAlbumArtworkUrl(saved) : ""),
       year: String(saved?.original_release_date || saved?.release_date || item.releaseDate || "").match(/\b\d{4}\b/)?.[0] || "",
       community: community ? { average: community.average ?? community.avg, count: community.count } : null
@@ -6797,6 +6798,7 @@ function buildStageOneSearchModel(query, groupedResults) {
       index,
       savedSongId: item.savedSongId || saved?.id || "",
       songId: item.songId || saved?.id || "",
+      communityEligible: Boolean(saved?.id || community),
       albumId: item.albumId || album?.id || "",
       canonicalSongId: item.canonicalSongId || saved?.canonical_song_id || "",
       albumTitle: album?.title || item.releaseTitle || "",
@@ -8111,7 +8113,7 @@ function buildArtistTopTracksHtml(artistName) {
 
             <div class="artist-track-stats">
 
-              <div>${avgData ? `⭐ ${avgData.avg.toFixed(1)} / 10` : "No ratings"}</div>
+              <div>${avgData ? `⭐ ${avgData.avg.toFixed(1)} / 10` : "Awaiting 3 community ratings"}</div>
 
               <div>${yourRating !== null ? `You: ${yourRating}/10` : "Not rated"}</div>
 
@@ -9349,7 +9351,7 @@ function buildTrackListHtml(detail, savedAlbumId) {
         </div>
 
         <div class="track-col-average">
-          ${avgData ? `⭐ ${avgData.avg.toFixed(1)} / 10` : "No ratings"}
+          ${avgData ? `⭐ ${avgData.avg.toFixed(1)} / 10` : savedSong?.id ? "Awaiting 3 community ratings" : "Community rating unavailable"}
         </div>
 
         <div class="track-col-your-rating ${yourRating !== null ? "has-rating" : ""}">
@@ -12190,7 +12192,7 @@ const yourRating = song.id ? getYourSongRating(song.id) : null;
           <div class="bom-v1-album-ratings">
             <div><span>Community</span><div class="bom-v1-album-community">${avgData?.count
               ? `<strong>${avgData.avg.toFixed(1)}</strong><span>/ 10</span><small>${avgData.count} rating${avgData.count === 1 ? "" : "s"}</small>`
-              : `<span class="bom-v1-rating-empty">Not rated</span>`}</div></div>
+              : `<span class="bom-v1-rating-empty">${song.id ? "Awaiting 3 community ratings" : "Community rating unavailable"}</span>`}</div></div>
             <div><span>Your track rating</span><div class="bom-v1-album-personal">${buildCompactTrackRatingControl(song.id || selectedItem.savedSongId, yourRating) || "Not rated"}</div></div>
           </div>
           <div class="bom-v1-album-actions">${buildMusicProviderPanel({ type: "song", title: trackTitle, artist: trackArtist, album: albumTitle })}</div>
@@ -12216,7 +12218,7 @@ const yourRating = song.id ? getYourSongRating(song.id) : null;
             const isCurrentTrack = Number(albumTrack.id) === Number(song.id || songId);
             const albumTrackAverage = getSongAverage(albumTrack.id);
             const albumTrackRating = getYourSongRating(albumTrack.id);
-            const rowContents = `<span class="bom-v1-track-album-number">${escapeHtml(albumTrack.track_position || index + 1)}</span><span class="bom-v1-track-album-title"><strong>${escapeHtml(albumTrack.title)}</strong>${isCurrentTrack ? `<small>Now viewing</small>` : ""}</span><span class="bom-v1-track-album-community">${albumTrackAverage?.count ? `${Number(albumTrackAverage.avg).toFixed(1)} <small>(${albumTrackAverage.count})</small>` : "—"}</span><span class="bom-v1-track-album-personal">${albumTrackRating !== null ? `${Number(albumTrackRating)}/10` : "—"}</span>`;
+            const rowContents = `<span class="bom-v1-track-album-number">${escapeHtml(albumTrack.track_position || index + 1)}</span><span class="bom-v1-track-album-title"><strong>${escapeHtml(albumTrack.title)}</strong>${isCurrentTrack ? `<small>Now viewing</small>` : ""}</span><span class="bom-v1-track-album-community">${albumTrackAverage?.count ? `${Number(albumTrackAverage.avg).toFixed(1)} <small>(${albumTrackAverage.count})</small>` : "Awaiting 3 ratings"}</span><span class="bom-v1-track-album-personal">${albumTrackRating !== null ? `${Number(albumTrackRating)}/10` : "—"}</span>`;
             return isCurrentTrack
               ? `<div class="bom-v1-track-album-row is-current" role="listitem" aria-current="true">${rowContents}</div>`
               : `<button type="button" class="bom-v1-track-album-row" role="listitem" data-library-type="song" data-song-id="${albumTrack.id}" aria-label="Open ${escapeHtml(albumTrack.title)}">${rowContents}</button>`;
@@ -12436,7 +12438,7 @@ const yourRating = song.id ? getYourSongRating(song.id) : null;
                   ${
                     avg
                       ? `⭐ ${avg.avg.toFixed(1)} / 10`
-                      : "No ratings yet"
+                      : "Awaiting 3 community ratings"
                   }
                   ${
                     albumReviews.length
@@ -12477,7 +12479,7 @@ const yourRating = song.id ? getYourSongRating(song.id) : null;
                     ${
                       avg
                         ? `⭐ ${avg.avg.toFixed(1)} / 10 (${avg.count} rating${avg.count === 1 ? "" : "s"})`
-                        : "No ratings yet"
+                        : "Awaiting 3 community ratings"
                     }
                   </div>
 
@@ -12775,7 +12777,7 @@ const trackListHtml = isStageOnePresentation() ? "" : buildTrackListHtml(detail,
 			  
 			  <div class="album-activity-line">
 
-  ${refreshedAvg ? `⭐ ${refreshedAvg.avg.toFixed(1)} / 10` : "No ratings yet"}
+  ${refreshedAvg ? `⭐ ${refreshedAvg.avg.toFixed(1)} / 10` : albumId ? "Awaiting 3 community ratings" : "Community rating unavailable"}
 
   ${albumReviewCount ? ` · 📝 ${albumReviewCount} review${albumReviewCount === 1 ? "" : "s"}` : " · No reviews yet"}
 
@@ -12795,7 +12797,7 @@ const trackListHtml = isStageOnePresentation() ? "" : buildTrackListHtml(detail,
 
                 <div class="detail-meta-label">Average rating</div>
 
-                <div class="detail-meta-value">${refreshedAvg ? `⭐ ${refreshedAvg.avg.toFixed(1)} / 10 (${refreshedAvg.count} rating${refreshedAvg.count === 1 ? "" : "s"})` : "No ratings yet"}</div>
+                <div class="detail-meta-value">${refreshedAvg ? `⭐ ${refreshedAvg.avg.toFixed(1)} / 10 (${refreshedAvg.count} rating${refreshedAvg.count === 1 ? "" : "s"})` : albumId ? "Awaiting 3 community ratings" : "Community rating unavailable"}</div>
 
                 <div class="detail-meta-label">Your rating</div>
 
@@ -12999,7 +13001,7 @@ ${renderArtistCreditLinks(song.artist || selectedItem.artist || "Unknown artist"
 
               <div class="detail-meta-label">Average rating</div>
 
-              <div class="detail-meta-value">${avgData ? `⭐ ${avgData.avg.toFixed(1)} / 10 (${avgData.count} rating${avgData.count === 1 ? "" : "s"})` : "No ratings yet"}</div>
+              <div class="detail-meta-value">${avgData ? `⭐ ${avgData.avg.toFixed(1)} / 10 (${avgData.count} rating${avgData.count === 1 ? "" : "s"})` : savedSong ? "Awaiting 3 community ratings" : "Community rating unavailable"}</div>
 
               <div class="detail-meta-label">Your rating</div>
 
@@ -14374,14 +14376,14 @@ async function openQuickRate(restoredState = null, { collectionHistoryOwned = fa
         const startsCommunitySection = isBomTracks && entryIndex === 0;
         const startsUnratedSection = isBomTracks && communityCount === 0 && (entryIndex === 0 || Number(visibleEntries[entryIndex - 1]?.community_rating_count || 0) > 0);
         const sectionHeading = startsUnratedSection
-          ? `<h3 class="bom-v1-quick-section-title">Not Yet Rated <span>Be the first to rate these tracks</span></h3>`
+          ? `<h3 class="bom-v1-quick-section-title">Awaiting 3 Ratings <span>Community scores start at 3 members</span></h3>`
           : startsCommunitySection
             ? `<h3 class="bom-v1-quick-section-title">Community ranking <span>Weighted by rating count</span></h3>`
             : "";
         const communityMeta = isBomTracks
           ? communityCount > 0 && Number.isFinite(communityAverage)
             ? `<small class="bom-v1-quick-community">Community ${communityAverage.toFixed(1)} · ${communityCount} rating${communityCount === 1 ? "" : "s"}</small>`
-            : `<small class="bom-v1-quick-community">No community ratings yet</small>`
+            : `<small class="bom-v1-quick-community">Awaiting 3 community ratings</small>`
           : "";
         return `${sectionHeading}<article class="bom-v1-quick-row${expanded ? " is-expanded" : ""}" data-quick-entry="${entryIndex}" data-quick-identity="${escapeHtml(identity)}" tabindex="-1">
           <span class="bom-v1-quick-index">${yearEntries.indexOf(entry) + 1}</span>
@@ -19107,6 +19109,7 @@ async function renderPublicProfile(profile) {
           </div>
         `).join("") : `<p class="small">No public ratings yet.</p>`}
       </div>
+      <div class="profile-help-note">Public profiles show up to 10 top-rated albums and their scores. Other rating history stays private.</div>
     </div>
   `;
 
@@ -19609,7 +19612,7 @@ function renderProfileModalContent() {
           </div>
         `).join("") : `<p class="small">No rated albums yet.</p>`}
       </div>
-      <div class="profile-help-note">Your average rating is calculated from your album and track ratings.</div>
+      <div class="profile-help-note">Your average uses your album and track ratings. Your public profile shows up to 10 top-rated albums and their scores; your other ratings stay private.</div>
     </div>
   `;
 }

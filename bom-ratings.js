@@ -23,8 +23,12 @@
   function score(label, value, count = 0) {
     const number = Number(value);
     const available = value !== null && value !== "" && Number.isFinite(number);
+    const awaitingCommunity = label === "Community" && !available;
     const countText = count ? ` from ${Number(count).toLocaleString()} rating${Number(count) === 1 ? "" : "s"}` : "";
-    return `<span class="bom-v1-rating-score"${label === "Community" && available ? ` title="${number.toFixed(1)} out of 10${escapeHtml(countText)}"` : ""}><small>${escapeHtml(label)}</small><strong>${available ? number.toFixed(label === "You" ? 0 : 1) : "—"}</strong><span>/ 10</span></span>`;
+    const title = label === "Community"
+      ? available ? `${number.toFixed(1)} out of 10${countText}` : "Community score appears after 3 members rate this"
+      : "";
+    return `<span class="bom-v1-rating-score"${title ? ` title="${escapeHtml(title)}"` : ""}><small>${escapeHtml(label)}</small>${awaitingCommunity ? "<strong>3 ratings needed</strong>" : `<strong>${available ? number.toFixed(label === "You" ? 0 : 1) : "—"}</strong><span>/ 10</span>`}</span>`;
   }
 
   function albumCard(item) {
