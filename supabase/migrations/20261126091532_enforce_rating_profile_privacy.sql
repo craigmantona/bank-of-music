@@ -204,6 +204,12 @@ revoke all on function private.set_historical_chart_entry_rating(bigint, smallin
   from public, anon, authenticated;
 grant execute on function private.set_historical_chart_entry_rating(bigint, smallint)
   to authenticated;
+-- Emergency containment revoked the public invoker as well as its helper.
+-- Restore only the signed-in path to the existing owner-scoped setter.
+revoke all on function public.set_historical_chart_entry_rating(bigint, smallint)
+  from public, anon, authenticated, service_role;
+grant execute on function public.set_historical_chart_entry_rating(bigint, smallint)
+  to authenticated;
 grant execute on function private.get_public_profile_top_albums(uuid)
   to anon, authenticated, service_role;
 revoke all on function public.set_public_top_albums_sharing(boolean)

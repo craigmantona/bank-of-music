@@ -274,6 +274,11 @@ async function fixtureDatabase({
     language sql security definer as $$
       select null::bigint, null::smallint, null::timestamptz where false
     $$;
+    create function public.set_historical_chart_entry_rating(bigint, smallint)
+    returns table(chart_entry_id bigint, rating smallint, updated_at timestamptz)
+    language sql security invoker set search_path = '' as $$
+      select * from private.set_historical_chart_entry_rating($1, $2)
+    $$;
     create function private.christmas_number_one_results(smallint)
     returns jsonb language sql stable security definer as $$
       select jsonb_build_object('unreleased', true)
@@ -342,8 +347,11 @@ async function fixtureDatabase({
     grant execute on all functions in schema public to anon, authenticated, service_role;
     grant execute on function private.get_historical_chart_entry_rating_summaries(bigint[])
       to anon, authenticated;
-    grant execute on function private.set_historical_chart_entry_rating(bigint, smallint)
-      to authenticated;
+    -- Match the application-role setter privileges after emergency containment.
+    revoke all on function public.set_historical_chart_entry_rating(bigint, smallint)
+      from public, anon, authenticated;
+    revoke all on function private.set_historical_chart_entry_rating(bigint, smallint)
+      from public, anon, authenticated;
   `);
 
   if (supabaseAdminPublicObject) {
@@ -1229,6 +1237,23 @@ test("rating privacy migrations publish only safe aggregates and enforce role is
     auth_execute: true,
     service_execute: false
   }]);
+
+  assert.deepEqual((await db.query(`
+    select p.prosecdef,
+      has_function_privilege('anon', p.oid, 'EXECUTE') anon_execute,
+      has_function_privilege('authenticated', p.oid, 'EXECUTE') auth_execute,
+      has_function_privilege('service_role', p.oid, 'EXECUTE') service_execute
+    from pg_proc p
+    where p.oid='public.set_historical_chart_entry_rating(bigint,smallint)'::regprocedure
+  `)).rows, [{
+    prosecdef: false,
+    anon_execute: false,
+    auth_execute: true,
+    service_execute: false
+  }]);
+  assert.deepEqual((await asRole(db, "authenticated", USERS.one,
+    "select * from public.set_historical_chart_entry_rating(1::bigint, 7::smallint)"
+  )).rows, []);
 
   const privateExecutionFor = async (role) => (await db.query(`
     select p.oid::regprocedure::text as signature
