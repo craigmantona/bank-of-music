@@ -1,8 +1,12 @@
 (function initialiseBOMDiscoverPresentation() {
   "use strict";
   const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"})[c]);
-  const bondEnabled = () => window.BOM_BOND_FEATURE?.enabled === true;
-  const bondBanner = () => bondEnabled() ? `<section class="bom-007-banner" data-bom-bond-banner aria-labelledby="bomBondBannerTitle"><div class="bom-007-banner-motif" aria-hidden="true"><span></span></div><div class="bom-007-banner-copy"><p>THE BANK OF MUSIC PRESENTS</p><h2 id="bomBondBannerTitle">A NEW BOND.<br>THE LEGENDARY MUSIC.</h2><span>Robert Pattinson is the new 007. Rate the iconic themes that made Bond legendary.</span></div><button type="button" data-bom-action="bond-special">RATE THE BOND THEMES <span aria-hidden="true">→</span></button></section>` : "";
+  function bondBanner() {
+    const mode = window.BOMFeatures?.memberMode("james-bond-special");
+    if (mode !== "live" && mode !== "archived") return "";
+    const archived = mode === "archived";
+    return `<section class="bom-007-banner" data-bom-bond-banner aria-labelledby="bomBondBannerTitle"><div class="bom-007-banner-motif" aria-hidden="true"><span></span></div><div class="bom-007-banner-copy"><p>THE BANK OF MUSIC PRESENTS</p><h2 id="bomBondBannerTitle">${archived ? "THE MUSIC OF BOND" : "A NEW BOND.<br>THE LEGENDARY MUSIC."}</h2><span>${archived ? "Browse the archived Bond collection." : "Robert Pattinson is the new 007. Rate the iconic themes that made Bond legendary."}</span></div><button type="button" data-bom-action="bond-special">${archived ? "VIEW THE COLLECTION" : "RATE THE BOND THEMES"} <span aria-hidden="true">→</span></button></section>`;
+  }
   const comingSoonGames = () => [
     { name:"Higher or Lower", description:"Trust your ears. Pick the community favourite.", enabled:window.BOM_HIGHER_LOWER_FEATURE?.enabled === true, mark:"↕" },
     { name:"60-Second Quickfire", description:"Race the clock. Keep the streak alive.", enabled:window.BOM_QUICKFIRE_FEATURE?.enabled === true, mark:"60" },
@@ -14,8 +18,33 @@
     const partial=games.length<3;
     return `<section class="bom-games-teaser" data-bom-games-teaser aria-labelledby="bomGamesTeaserTitle"><div class="bom-games-teaser-copy"><p>BOM GAMES · COMING SOON</p><h2 id="bomGamesTeaserTitle">Think you know your music?</h2><span>Your ratings. Your knowledge. Your bragging rights.</span><span class="bom-games-teaser-mobile-summary">${games.map(game=>esc(game.name)).join(" · ")}</span></div><div class="bom-games-teaser-list" aria-label="${partial?"More upcoming BOM games":"Upcoming BOM games"}">${games.map(game=>`<article><b aria-hidden="true">${game.mark}</b><div><h3>${game.name}</h3><p>${game.description}</p></div><span>COMING SOON</span></article>`).join("")}</div><footer><strong>Rate more music. Help unlock the games.</strong>${canQuickRate?'<button type="button" data-bom-action="quick-rate">Open Quick Rate <span aria-hidden="true">→</span></button>':""}</footer></section>`;
   }
-  const christmasEnabled = (now = new Date()) => window.BOM_CHRISTMAS_FEATURE?.isEligible?.(now) === true;
-  const christmasBanner = () => christmasEnabled() ? `<section class="bom-christmas-banner" data-bom-christmas-banner aria-labelledby="bomChristmasBannerTitle"><div aria-hidden="true">✦</div><div><p>THE BANK OF MUSIC PRESENTS</p><h2 id="bomChristmasBannerTitle">THE CHRISTMAS TOP 100</h2><span>Festive favourites, ranked by the BOM community.</span></div><button type="button" data-bom-action="christmas-special">OPEN THE CHRISTMAS SPECIAL <span aria-hidden="true">→</span></button></section>` : "";
+  const christmasEnabled = (now = new Date()) => window.BOMFeatures?.memberMode("christmas-top-100", now) === "live";
+
+  function christmasSection(now = new Date()) {
+    const ratingsMode = window.BOMFeatures?.memberMode("christmas-top-100", now);
+    const voteMode = window.BOMFeatures?.memberMode("christmas-number-one", now);
+    const phase = window.BOMFeatures?.competitionPhase();
+    const showRatings = ratingsMode === "live" || ratingsMode === "archived";
+    const showVote = (voteMode === "live" || voteMode === "archived") && Boolean(phase);
+    if (!showRatings && !showVote) return "";
+    const archive = voteMode === "archived";
+    const voteLabel = archive ? "View annual winners" : {
+      scheduled: "See voting dates", open: "Vote for one song", closed: "See reveal details",
+      awaiting_reveal_approval: "See reveal details", revealed: "See the winner"
+    }[phase] || "Open the competition";
+    return `<section class="bom-discover-christmas" aria-labelledby="bomDiscoverChristmasTitle">
+      <h2 id="bomDiscoverChristmasTitle"><span aria-hidden="true">✦</span> Christmas at BOM</h2>
+      <div class="bom-discover-christmas-cards">
+        ${showRatings ? `<article data-bom-christmas-banner><h3>Christmas Top 100</h3><p>${ratingsMode === "archived" ? "Browse the Christmas collection and community ratings." : "Rate your favourite Christmas songs out of 10."}</p><button type="button" data-bom-action="christmas-special">${ratingsMode === "archived" ? "View the Top 100" : "Rate Christmas songs"} <span aria-hidden="true">→</span></button></article>` : ""}
+        ${showVote ? `<article data-bom-christmas-number-one-entry><h3>Christmas Number 1</h3><p>${archive ? "See the winning songs from past years." : "Choose your ultimate Christmas song. One member, one vote, one winner."}</p><button type="button" data-bom-action="christmas-number-one">${voteLabel} <span aria-hidden="true">→</span></button></article>` : ""}
+      </div>
+    </section>`;
+  }
+
+  function seasonalEntries() {
+    return christmasSection() + bondBanner();
+  }
+
   const anniversaries = new Set([10,20,25,30,40,50]);
   let data, loading, dataRefreshComplete = false, index = 0, timer = 0, numberOneTimer = 0, numberOneTransitionTimer = 0, numberOneIndex = 0, christmasSeasonTimer = 0, lastDiscoverModel = null, resumeAt = 0, historicalSelectionPending = false, historicalRatingPending = false, historicalDetailItem = null, historicalDetailToken = 0;
 
@@ -34,15 +63,23 @@
     window.clearTimeout?.(christmasSeasonTimer);
     christmasSeasonTimer = window.setTimeout?.(syncChristmasSeason, christmasBoundaryDelay(value)) || 0;
   }
+  function updateSeasonalEntries() {
+    const slot = document.querySelector?.("[data-bom-seasonal-entries]");
+    if (!slot) return;
+    const markup = lastDiscoverModel?.authenticated ? seasonalEntries() : "";
+    if (slot.seasonalMarkup !== markup) {
+      const active = slot.contains(document.activeElement) ? document.activeElement?.dataset.bomAction : null;
+      slot.innerHTML = markup;
+      slot.seasonalMarkup = markup;
+      if (active) slot.querySelector(`[data-bom-action="${active}"]`)?.focus({ preventScroll: true });
+    }
+  }
+
   function syncChristmasSeason() {
-    const root = document.querySelector?.("[data-bom-discover]");
-    const existing = root?.querySelector?.("[data-bom-christmas-banner]");
-    const eligible = christmasEnabled();
-    if (root && lastDiscoverModel?.authenticated && eligible && !existing) {
-      root.querySelector(".bom-v1-discover-intro")?.insertAdjacentHTML("afterend", christmasBanner());
-    } else if (!eligible && existing) {
-      existing.remove();
-      document.getElementById("bomChristmasSpecial")?.close?.();
+    updateSeasonalEntries();
+    if (window.BOMFeatures?.memberMode("christmas-top-100") === "hidden") {
+      const dialog = document.getElementById("bomChristmasSpecial");
+      if (dialog?.dataset.bomFeatureMode === "live") dialog.close();
     }
     scheduleChristmasSeasonCheck();
   }
@@ -118,7 +155,7 @@
     lastDiscoverModel = model;
     scheduleChristmasSeasonCheck();
     const groups=model.groups||[], general=model.general||[], has=groups.some(g=>g.albums.length)||general.length;
-    return `<article class="bom-v1-discover" data-bom-discover><header class="bom-v1-discover-intro"><div><p class="bom-v1-discover-eyebrow">Listen closely. Find something good.</p><h1>A world worth listening to.</h1><p>Old favourites. New obsessions. Your next great record.</p></div><span>The Bank of Music<br>A life in records</span></header>${model.authenticated?`${christmasBanner()}${bondBanner()}`:""}${gamesTeaser(model.authenticated)}${model.authenticated?carousel():""}${has?`${general.length?`<section class="bom-v1-discover-section"><header class="bom-v1-discover-section-heading"><div><h2>Your next listen</h2><p>Records to make time for.</p></div></header>${albumRow(general,"Albums to rate next")}</section>`:""}${groups.map(g=>`<section class="bom-v1-discover-group"><header class="bom-v1-discover-group-heading"><p>Because you rated <strong>${esc(g.reason.title)}</strong> ${esc(g.reason.rating)} / 10</p></header>${albumRow(g.albums,`Recommendations because you rated ${g.reason.title}`)}</section>`).join("")}`:window.BOMUI.SectionState({title:model.authenticated?"Your next record is waiting.":"Sign in to make Discover yours.",message:"Search or rate music to start building recommendations.",actionLabel:"Search the collection",action:"discover-search"})}</article>`;
+    return `<article class="bom-v1-discover" data-bom-discover><header class="bom-v1-discover-intro"><div><p class="bom-v1-discover-eyebrow">Listen closely. Find something good.</p><h1>A world worth listening to.</h1><p>Old favourites. New obsessions. Your next great record.</p></div><span>The Bank of Music<br>A life in records</span></header>${model.authenticated?`<div data-bom-seasonal-entries>${seasonalEntries()}</div>`:""}${gamesTeaser(model.authenticated)}${model.authenticated?carousel():""}${has?`${general.length?`<section class="bom-v1-discover-section"><header class="bom-v1-discover-section-heading"><div><h2>Your next listen</h2><p>Records to make time for.</p></div></header>${albumRow(general,"Albums to rate next")}</section>`:""}${groups.map(g=>`<section class="bom-v1-discover-group"><header class="bom-v1-discover-group-heading"><p>Because you rated <strong>${esc(g.reason.title)}</strong> ${esc(g.reason.rating)} / 10</p></header>${albumRow(g.albums,`Recommendations because you rated ${g.reason.title}`)}</section>`).join("")}`:window.BOMUI.SectionState({title:model.authenticated?"Your next record is waiting.":"Sign in to make Discover yours.",message:"Search or rate music to start building recommendations.",actionLabel:"Search the collection",action:"discover-search"})}</article>`;
   }
   function history(type) {
     const albums=type==="released", rows=albums?releases(data?.albums):numberOnes(data?.numberOnes), groups=new Map();
@@ -291,12 +328,16 @@
     window.history.pushState({ bomDiscoverDestination: true }, "", window.location.href);
   }, true);
   document.addEventListener("click",e=>{const a=e.target.closest("[data-bom-discover-artist]");if(a){e.preventDefault();e.stopPropagation();void window.BOMPresentationBridge?.openArtist(a.dataset.bomDiscoverArtist);}},true);
-  document.addEventListener("click",event=>{if(event.target.closest('[data-bom-action="christmas-special"]'))void window.BOMPresentationBridge?.showChristmasSpecial?.();},true);
+  document.addEventListener("click", event => {
+    const action = event.target.closest("[data-bom-action]")?.dataset.bomAction;
+    if (action === "christmas-special") void window.BOMPresentationBridge?.showChristmasSpecial?.();
+    if (action === "christmas-number-one") void window.BOMPresentationBridge?.showChristmasNumberOne?.();
+  });
   window.addEventListener("popstate",event=>{if(event.state?.bomHistoricalDetail){const item=String(historicalDetailItem?.id)===String(event.state.historicalId)?historicalDetailItem:data?.numberOnes?.find(row=>String(row.id)===String(event.state.historicalId));if(item)displayHistoricalDetail(item,{origin:event.state.historicalOrigin||"history"});return;}if(!event.state?.bomHistoricalList)return;window.BOMPresentationBridge?.showSection?.("recommendationsSection");const root=document.getElementById("recommendationsList");root.innerHTML=history(event.state.bomHistoricalType||"number");window.requestAnimationFrame(()=>window.scrollTo({top:Number(event.state.scrollY||0),behavior:"auto"}));});
   const skeleton=()=>`<article class="bom-v1-discover" aria-busy="true"><header class="bom-v1-discover-intro"><div><p class="bom-v1-discover-eyebrow">Listen closely. Find something good.</p><h1>A world worth listening to.</h1><p>Finding records for you…</p></div></header></article>`;
   document.addEventListener("visibilitychange",()=>{if(document.hidden)pauseCarousel();else{syncChristmasSeason();activate(document);}});
   window.addEventListener("focus",syncChristmasSeason);
   window.addEventListener("pageshow",syncChristmasSeason);
   window.BOMDiscoverHelpers=Object.freeze({currentLondonWeek,occurrenceInWeek,chartCoversWeek,releases,numberOnes,distinctNumberOnes,canRateHistoricalEntry,historicalRatingPanel,historicalDetailBackLabel,christmasEnabled,nextChristmasBoundary,christmasBoundaryDelay,syncChristmasSeason,comingSoonGames,gamesTeaser});
-  window.BOMDiscoverUI=Object.freeze({render,renderLoading:skeleton,renderError:()=>`<article class="bom-v1-discover">${window.BOMUI.SectionState({title:"Discover couldn’t load.",actionLabel:"Try again",action:"discover-retry"})}</article>`,updateRowControls,openHistoricalDetail,resetRatingContext});
+  window.BOMDiscoverUI=Object.freeze({render,renderLoading:skeleton,updateSeasonalEntries,renderError:()=>`<article class="bom-v1-discover">${window.BOMUI.SectionState({title:"Discover couldn’t load.",actionLabel:"Try again",action:"discover-retry"})}</article>`,updateRowControls,openHistoricalDetail,resetRatingContext});
 })();

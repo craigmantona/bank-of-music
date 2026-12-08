@@ -69,19 +69,19 @@ const previewBootstrap = `(() => {
         if (!document.querySelector('link[data-bom-christmas-style]')) {
           const stylesheet = document.createElement("link");
           stylesheet.rel = "stylesheet";
-          stylesheet.href = "bom-christmas.css?v=4";
+          stylesheet.href = "bom-christmas.css?v=5";
           stylesheet.dataset.bomChristmasStyle = "1";
           document.head.append(stylesheet);
         }
         if (window.BOMChristmasUI?.open) { resolve(); return; }
         const script = document.createElement("script");
-        script.src = "bom-christmas.js?v=3";
+        script.src = "bom-christmas.js?v=7";
         script.onload = resolve;
         script.onerror = () => reject(new Error("The Christmas preview could not load."));
         document.body.append(script);
       });
     }
-    return christmasAssetsPromise.then(() => window.BOMChristmasUI?.open?.());
+    return christmasAssetsPromise.then(() => window.BOMChristmasUI?.open?.("preview"));
   }
 
   document.addEventListener("click", event => {
@@ -92,18 +92,6 @@ const previewBootstrap = `(() => {
       void openChristmasPreview();
       return;
     }
-    const button = event.target.closest?.("[data-christmas-rate]");
-    if (!button) return;
-    event.preventDefault();
-    event.stopPropagation();
-    event.stopImmediatePropagation();
-    const card = button.closest("[data-christmas-entry]");
-    const group = button.closest("[data-christmas-rating-group]");
-    const value = Number(button.dataset.christmasRate);
-    group.querySelectorAll("button").forEach(control => control.setAttribute("aria-pressed", String(control === button)));
-    group.querySelector("legend").textContent = \`Preview rating · \${value} / 10\`;
-    card.dataset.personalRated = "true";
-    card.querySelector("[role=status]").textContent = "Preview only · not saved";
   }, true);
 
   new MutationObserver(() => { addBadge(); addBanner(); addDialogNotice(); })
@@ -123,8 +111,8 @@ function transform(relativePath, source) {
   if (relativePath === "index.html") {
     return replaceOnce(
       source,
-      '<script src="config.js?v=4"></script>',
-      '<script src="config.js?v=4"></script>\n <script src="/__christmas-preview.js?v=4"></script>',
+      '<script src="config.js?v=5"></script>',
+      '<script src="config.js?v=5"></script>\n <script src="/__christmas-preview.js?v=4"></script>',
       relativePath
     );
   }
@@ -139,20 +127,14 @@ function transform(relativePath, source) {
   if (relativePath === "app.js") {
     let result = replaceOnce(
       source,
-      'async function openChristmasSpecial() {\n  if (!isChristmasFeatureEnabled() || !currentUser) return false;',
-      'async function openChristmasSpecial() {\n  if (!isChristmasFeatureEnabled() && !window.__BOM_CHRISTMAS_PRIVATE_PREVIEW__?.localOnly) return false;',
+      'if (ratingFeatureMode("christmas-top-100", mode === "preview") !== mode || mode === "hidden")',
+      'if (!(mode === "preview" && window.__BOM_CHRISTMAS_PRIVATE_PREVIEW__?.localOnly) && (ratingFeatureMode("christmas-top-100", mode === "preview") !== mode || mode === "hidden"))',
       relativePath
     );
     result = replaceOnce(
       result,
-      'async function loadChristmasMusicData(manifest) {\n  if (!isChristmasFeatureEnabled() || !currentUser) throw new Error("The Christmas Special is unavailable.");',
-      'async function loadChristmasMusicData(manifest) {\n  if (!isChristmasFeatureEnabled() && !window.__BOM_CHRISTMAS_PRIVATE_PREVIEW__?.localOnly) throw new Error("The Christmas Special is unavailable.");',
-      relativePath
-    );
-    result = replaceOnce(
-      result,
-      'const personal = ratings.filter(row => row.user_id === currentUser.id);',
-      'const personal = currentUser ? ratings.filter(row => row.user_id === currentUser.id) : [];',
+      'await loadCommunityRatingContext({ songRatingKeys: canonicalIds.map(id => `canonical:${id}`) });',
+      'if (!window.__BOM_CHRISTMAS_PRIVATE_PREVIEW__?.localOnly) await loadCommunityRatingContext({ songRatingKeys: canonicalIds.map(id => `canonical:${id}`) });',
       relativePath
     );
     return result;

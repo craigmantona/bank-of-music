@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
 
-const [manifest, config, app, discover, christmas, css, foundation, html, build, mapping, proposal] = await Promise.all([
+const [manifest, config, app, discover, christmas, css, foundation, html, build, mapping, proposal, features] = await Promise.all([
   readFile(new URL("../christmas-100.json", import.meta.url), "utf8").then(JSON.parse),
   readFile(new URL("../config.js", import.meta.url), "utf8"),
   readFile(new URL("../app.js", import.meta.url), "utf8"),
@@ -14,7 +14,8 @@ const [manifest, config, app, discover, christmas, css, foundation, html, build,
   readFile(new URL("../index.html", import.meta.url), "utf8"),
   readFile(new URL("../scripts/build-cloudflare-pages.sh", import.meta.url), "utf8"),
   readFile(new URL("../supabase/operations/christmas-final-mapping-20261110.json", import.meta.url), "utf8").then(JSON.parse),
-  readFile(new URL("../supabase/operations/christmas-canonical-enrichment-proposal.sql", import.meta.url), "utf8")
+  readFile(new URL("../supabase/operations/christmas-canonical-enrichment-proposal.sql", import.meta.url), "utf8"),
+  readFile(new URL("../bom-feature-management.js", import.meta.url), "utf8")
 ]);
 
 test("curation contains 100 unique tracks in the requested six-group split", () => {
@@ -47,9 +48,8 @@ test("feature automatically follows December in Europe/London with an emergency 
   assert.match(config, /timeZone: "Europe\/London"/);
   assert.match(config, /isEligible\(now = new Date\(\)\)/);
   assert.match(config, /timeZone: "Europe\/London"/);
-  assert.match(app, /function isChristmasFeatureEnabled\(now = new Date\(\)\)/);
-  assert.match(app, /BOM_CHRISTMAS_FEATURE\?\.isEligible\?\.\(now\) === true/);
-  assert.match(christmas, /BOM_CHRISTMAS_FEATURE\?\.isEligible\?\.\(new Date\(\)\) !== true/);
+  assert.match(features, /BOM_CHRISTMAS_FEATURE\?\.isEligible\(now\) !== true/);
+  assert.match(app, /ratingFeatureMode\("christmas-top-100", preview\)/);
 });
 
 function christmasFeature({ emergencyDisabled = false } = {}) {
@@ -58,7 +58,7 @@ function christmasFeature({ emergencyDisabled = false } = {}) {
   return window.BOM_CHRISTMAS_FEATURE;
 }
 
-function renderDiscover({ emergencyDisabled = false, date }) {
+function renderDiscover({ emergencyDisabled = false, date, ratings = "live", vote = "hidden", phase = "" }) {
   const RealDate = Date;
   class FixedDate extends RealDate { constructor(...args) { super(...(args.length ? args : [date])); } }
   const listeners = {};
@@ -69,22 +69,25 @@ function renderDiscover({ emergencyDisabled = false, date }) {
     addEventListener() {}, clearTimeout() {}, setTimeout() {}, requestAnimationFrame() {}, scrollTo() {}, scrollY: 0,
     history: { state: null, replaceState() {}, pushState() {} }, location: { href: "https://example.test" }
   };
-  vm.runInNewContext(discover, { window, document, URL, Math, Date: FixedDate, Intl, Set, Map, matchMedia: () => ({ matches: true }), clearTimeout() {}, setTimeout() {} });
+  const context = { window, document, URL, Math, Date: FixedDate, Intl, Set, Map, matchMedia: () => ({ matches: true }), clearTimeout() {}, setTimeout() {} };
+  vm.runInNewContext(features, context);
+  window.BOMFeatures.replace({ "christmas-top-100": ratings, "christmas-number-one": vote }, phase);
+  vm.runInNewContext(discover, context);
   return { html: window.BOMDiscoverUI.render({ authenticated: true, groups: [], general: [] }), helpers: window.BOMDiscoverHelpers };
 }
 
 test("Discover follows London month boundaries, year rollover and the emergency switch", () => {
   assert.doesNotMatch(renderDiscover({ date: "2026-11-30T23:59:59Z" }).html, /data-bom-christmas-banner/);
-  assert.match(renderDiscover({ date: "2026-12-01T00:00:00Z" }).html, /THE CHRISTMAS TOP 100/);
-  assert.match(renderDiscover({ date: "2026-12-31T23:59:59Z" }).html, /THE CHRISTMAS TOP 100/);
+  assert.match(renderDiscover({ date: "2026-12-01T00:00:00Z" }).html, /Christmas Top 100/);
+  assert.match(renderDiscover({ date: "2026-12-31T23:59:59Z" }).html, /Christmas Top 100/);
   assert.doesNotMatch(renderDiscover({ date: "2027-01-01T00:00:00Z" }).html, /data-bom-christmas-banner/);
-  assert.match(renderDiscover({ date: "2027-12-01T00:00:00Z" }).html, /THE CHRISTMAS TOP 100/);
+  assert.match(renderDiscover({ date: "2027-12-01T00:00:00Z" }).html, /Christmas Top 100/);
   assert.doesNotMatch(renderDiscover({ emergencyDisabled: true, date: "2026-12-12T12:00:00Z" }).html, /data-bom-christmas-banner/);
 });
 
 test("London eligibility is independent of the device timezone", () => {
   assert.doesNotMatch(renderDiscover({ date: "2026-12-01T09:00:00+14:00" }).html, /data-bom-christmas-banner/);
-  assert.match(renderDiscover({ date: "2026-11-30T20:00:00-08:00" }).html, /THE CHRISTMAS TOP 100/);
+  assert.match(renderDiscover({ date: "2026-11-30T20:00:00-08:00" }).html, /Christmas Top 100/);
 });
 
 test("an open Discover page resynchronises at both annual boundaries", () => {
@@ -101,9 +104,9 @@ test("an open Discover page resynchronises at both annual boundaries", () => {
 
 test("disabled startup lazy-loads no Christmas asset or data", () => {
   assert.doesNotMatch(discover, /fetch\("christmas-100\.json/);
-  assert.match(app, /if \(!isChristmasFeatureEnabled\(\) \|\| !currentUser\) return false/);
-  assert.match(app, /style\.href = "bom-christmas\.css\?v=4"/);
-  assert.match(app, /script\.src = "bom-christmas\.js\?v=6"/);
+  assert.match(app, /const mode = ratingFeatureMode\("christmas-top-100", preview\);\s*if \(mode === "hidden"\) return false/);
+  assert.match(app, /style\.href = "bom-christmas\.css\?v=5"/);
+  assert.match(app, /script\.src = "bom-christmas\.js\?v=7"/);
   assert.equal(/<script[^>]+bom-christmas\.js/.test(html), false);
   assert.equal(/<link[^>]+bom-christmas\.css/.test(html), false);
 });
@@ -128,7 +131,7 @@ test("community ranking, threshold separation, Next Unrated and filters are pres
 test("responsive, keyboard, focus and reduced-motion contracts are present", () => {
   assert.match(css, /@media \(max-width:800px\)/);
   assert.match(css, /@media \(prefers-reduced-motion:reduce\)/);
-  assert.match(foundation, /@media \(max-width:700px\)[\s\S]*?\.bom-christmas-banner/);
+  assert.match(foundation, /\.bom-discover-christmas-cards[\s\S]*?grid-template-columns: repeat\(auto-fit/);
   assert.match(christmas, /<button type="button" data-christmas-rate/);
   assert.match(christmas, /aria-labelledby/);
   assert.match(christmas, /tabindex="-1"/);
@@ -173,4 +176,18 @@ test("approval-gated canonical import is idempotent, transactional and rating-sa
 
 test("publication build includes every lazy Christmas asset", () => {
   for (const asset of ["bom-christmas.js", "bom-christmas.css", "christmas-100.json"]) assert.match(build, new RegExp(asset.replace(".", "\\.")));
+});
+
+test("Discover combines both Christmas features and honours each feature's state", () => {
+  const date = "2026-12-10T12:00:00Z";
+  const both = renderDiscover({ date, vote: "live", phase: "open" }).html;
+  assert.match(both, /Christmas at BOM[\s\S]*Christmas Top 100[\s\S]*Christmas Number 1/);
+  assert.match(both, /Rate your favourite Christmas songs out of 10/);
+  assert.match(both, /One member, one vote, one winner/);
+  const votesOnly = renderDiscover({ date, ratings: "admin_preview", vote: "live", phase: "open" }).html;
+  assert.match(votesOnly, /Vote for one song/);
+  assert.doesNotMatch(votesOnly, /data-bom-christmas-banner/);
+  const archive = renderDiscover({ date: "2027-01-02T00:00:00Z", ratings: "archived", vote: "archived", phase: "archived" }).html;
+  assert.match(archive, /View the Top 100[\s\S]*View annual winners/);
+  assert.doesNotMatch(renderDiscover({ date, vote: "live" }).html, /data-bom-christmas-number-one-entry/);
 });

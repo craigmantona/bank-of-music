@@ -629,6 +629,7 @@ function showOnlySection(targetId) {
   });
 
   setActiveTopNav(targetId);
+  if (targetId === "recommendationsSection" || targetId === "adminSection") void refreshFeatureStates();
 
   if (targetId === "searchSection") {
     setTimeout(() => {
@@ -934,27 +935,124 @@ async function openGamePreview() {
   return window.BOMGamePreviewUI?.open?.(root) || false;
 }
 
-let bondFeatureAssetPromise = null;
+let featureStatesRequest = null;
+let featureStatesLoadedAt = 0;
 
-function isBondFeatureEnabled() {
-  return window.BOM_BOND_FEATURE?.enabled === true;
+function memberFeatureMode(key) {
+  return window.BOMFeatures?.memberMode(key) || "hidden";
 }
 
-async function openBondSpecial() {
-  if (!isBondFeatureEnabled() || !currentUser) return false;
+function ratingFeatureMode(key, preview = false) {
+  if (!currentUser) return "hidden";
+  if (preview) return isAdmin && window.BOMFeatures?.state(key) === "admin_preview" ? "preview" : "hidden";
+  return memberFeatureMode(key);
+}
+
+function applyFeatureStates(states, competitionPhase, available) {
+  window.BOMFeatures?.replace(states, competitionPhase, available);
+  window.BOMDiscoverUI?.updateSeasonalEntries?.();
+  for (const [key, id] of [
+    ["christmas-top-100", "bomChristmasSpecial"],
+    ["christmas-number-one", "bomChristmasNumberOne"],
+    ["james-bond-special", "bomBondSpecial"]
+  ]) {
+    const mode = document.getElementById(id)?.dataset.bomFeatureMode;
+    if (mode && mode !== ratingFeatureMode(key, mode === "preview")) closeAndRemovePrivateDialog(id);
+  }
+  if (currentUser && isAdmin) {
+    window.BOMFeatures?.renderAdmin(document.getElementById("bomFeatureSettings"), {
+      save: saveFeatureState,
+      preview: key => key === "christmas-top-100" ? openChristmasSpecial(true) : openBondSpecial(true)
+    });
+    setMessage(document.getElementById("bomFeatureManagementStatus"), available ? "" : "Feature settings could not be loaded. Reopen Admin to retry.");
+  }
+}
+
+function refreshFeatureStates(force = false) {
+  if (!window.BOMFeatures || !currentUser) return;
+  if (featureStatesRequest) return featureStatesRequest;
+  if (!force && Date.now() - featureStatesLoadedAt < 30000) return;
   const sessionSnapshot = capturePrivateSession();
-  if (window.BOMBondUI?.open) return window.BOMBondUI.open();
+  const request = (async () => {
+    try {
+      const { data, error } = await supabaseClient.rpc("get_bom_feature_states");
+      if (error) throw error;
+      assertPrivateSessionCurrent(sessionSnapshot);
+      let phase = "";
+      const competitionMode = data?.["christmas-number-one"];
+      if (competitionMode === "live" || competitionMode === "archived") {
+        const competition = await supabaseClient.rpc("get_bom_christmas_number_one_state", { p_year: null });
+        assertPrivateSessionCurrent(sessionSnapshot);
+        if (competition.data?.votingApproved || (competitionMode === "archived" && competition.data?.phase !== "disabled")) {
+          phase = competition.data?.phase || "";
+        }
+      }
+      applyFeatureStates(data, phase, true);
+      featureStatesLoadedAt = Date.now();
+    } catch (error) {
+      if (!isPrivateSessionCurrent(sessionSnapshot)) return;
+      applyFeatureStates({}, "", false);
+      featureStatesLoadedAt = 0;
+    }
+  })();
+  featureStatesRequest = request;
+  void request.finally(() => { if (featureStatesRequest === request) featureStatesRequest = null; });
+  return request;
+}
+
+async function saveFeatureState(key, state) {
+  if (!currentUser || !isAdmin) throw new Error("Feature Management requires an administrator account.");
+  const sessionSnapshot = capturePrivateSession();
+  const { data, error } = await supabaseClient.rpc("set_bom_feature_state", { p_feature_key: key, p_state: state });
+  assertPrivateSessionCurrent(sessionSnapshot);
+  if (error) throw error;
+  // A read already underway may have started before the update committed.
+  await featureStatesRequest;
+  assertPrivateSessionCurrent(sessionSnapshot);
+  await refreshFeatureStates(true);
+  assertPrivateSessionCurrent(sessionSnapshot);
+  return data;
+}
+
+function refreshVisibleSeasonalFeatures() {
+  if (!document.hidden && (["recommendationsSection", "adminSection"].includes(currentSectionId)
+    || document.querySelector("dialog[open][data-bom-feature-mode]"))) void refreshFeatureStates(true);
+}
+
+function initialiseSeasonalFeatureManagement() {
+  window.addEventListener("focus", refreshVisibleSeasonalFeatures);
+  window.addEventListener("pageshow", refreshVisibleSeasonalFeatures);
+  document.addEventListener("visibilitychange", refreshVisibleSeasonalFeatures);
+
+  const competitionTools = document.getElementById("bomChristmasCompetitionTools");
+  competitionTools?.addEventListener("toggle", () => {
+    if (!competitionTools.open) return;
+    void globalThis.mountChristmasNumberOneAdminPreview?.().catch(error => {
+      if (christmasNumberOneAdminPreview) setMessage(christmasNumberOneAdminPreview, error.message || "Christmas Number 1 preview unavailable.");
+    });
+  });
+}
+
+let bondFeatureAssetPromise = null;
+
+async function openBondSpecial(preview = false) {
+  const sessionSnapshot = capturePrivateSession();
+  await refreshFeatureStates();
+  if (!isPrivateSessionCurrent(sessionSnapshot)) return false;
+  const mode = ratingFeatureMode("james-bond-special", preview);
+  if (mode === "hidden") return false;
+  if (window.BOMBondUI?.open) return window.BOMBondUI.open(mode);
   if (!bondFeatureAssetPromise) {
     bondFeatureAssetPromise = new Promise((resolve, reject) => {
       if (!document.querySelector('link[data-bom-bond-style]')) {
         const style = document.createElement("link");
         style.rel = "stylesheet";
-        style.href = "bom-bond.css?v=1";
+        style.href = "bom-bond.css?v=2";
         style.dataset.bomBondStyle = "1";
         document.head.append(style);
       }
       const script = document.createElement("script");
-      script.src = "bom-bond.js?v=4";
+      script.src = "bom-bond.js?v=5";
       script.async = true;
       script.onload = resolve;
       script.onerror = () => reject(new Error("The 007 experience could not load."));
@@ -966,11 +1064,11 @@ async function openBondSpecial() {
   }
   await bondFeatureAssetPromise;
   assertPrivateSessionCurrent(sessionSnapshot);
-  return window.BOMBondUI?.open?.() || false;
+  return ratingFeatureMode("james-bond-special", preview) === mode && (window.BOMBondUI?.open?.(mode) || false);
 }
 
-async function loadBondMusicData(manifest) {
-  if (!isBondFeatureEnabled() || !currentUser) throw new Error("The 007 feature is unavailable.");
+async function loadBondMusicData(manifest, mode) {
+  if (ratingFeatureMode("james-bond-special", mode === "preview") !== mode || mode === "hidden") throw new Error("The 007 feature is unavailable.");
   const sessionSnapshot = capturePrivateSession();
   const entries = [...(manifest?.films || []), ...(manifest?.bonusTracks || [])];
   const trackIds = [...new Set(entries.map(entry => Number(entry.catalogueTrackId)).filter(Number.isSafeInteger))];
@@ -1002,8 +1100,10 @@ async function loadBondMusicData(manifest) {
 }
 
 async function saveBondTrackRating(catalogueTrackId, rating) {
-  if (!isBondFeatureEnabled() || !currentUser) return { ok: false, message: "Sign in to rate this track." };
   const sessionSnapshot = capturePrivateSession();
+  await refreshFeatureStates();
+  assertPrivateSessionCurrent(sessionSnapshot);
+  if (ratingFeatureMode("james-bond-special") !== "live") return { ok: false, message: "The Bond collection is currently read-only or hidden." };
   const id = Number(catalogueTrackId), value = Number(rating);
   if (!Number.isSafeInteger(id) || !Number.isInteger(value) || value < 0 || value > 10) return { ok: false, message: "Choose a whole-number rating from 0 to 10." };
   await saveTrackRating(id, value);
@@ -1015,25 +1115,24 @@ async function saveBondTrackRating(catalogueTrackId, rating) {
 
 let christmasFeatureAssetPromise = null;
 
-function isChristmasFeatureEnabled(now = new Date()) {
-  return window.BOM_CHRISTMAS_FEATURE?.isEligible?.(now) === true;
-}
-
-async function openChristmasSpecial() {
-  if (!isChristmasFeatureEnabled() || !currentUser) return false;
+async function openChristmasSpecial(preview = false) {
   const sessionSnapshot = capturePrivateSession();
-  if (window.BOMChristmasUI?.open) return window.BOMChristmasUI.open();
+  await refreshFeatureStates();
+  if (!isPrivateSessionCurrent(sessionSnapshot)) return false;
+  const mode = ratingFeatureMode("christmas-top-100", preview);
+  if (mode === "hidden") return false;
+  if (window.BOMChristmasUI?.open) return window.BOMChristmasUI.open(mode);
   if (!christmasFeatureAssetPromise) {
     christmasFeatureAssetPromise = new Promise((resolve, reject) => {
       if (!document.querySelector('link[data-bom-christmas-style]')) {
         const style = document.createElement("link");
         style.rel = "stylesheet";
-        style.href = "bom-christmas.css?v=4";
+        style.href = "bom-christmas.css?v=5";
         style.dataset.bomChristmasStyle = "1";
         document.head.append(style);
       }
       const script = document.createElement("script");
-      script.src = "bom-christmas.js?v=6";
+      script.src = "bom-christmas.js?v=7";
       script.async = true;
       script.onload = resolve;
       script.onerror = () => reject(new Error("The Christmas Special could not load."));
@@ -1045,11 +1144,11 @@ async function openChristmasSpecial() {
   }
   await christmasFeatureAssetPromise;
   assertPrivateSessionCurrent(sessionSnapshot);
-  return window.BOMChristmasUI?.open?.() || false;
+  return ratingFeatureMode("christmas-top-100", preview) === mode && (window.BOMChristmasUI?.open?.(mode) || false);
 }
 
-async function loadChristmasMusicData(manifest) {
-  if (!isChristmasFeatureEnabled()) throw new Error("The Christmas Special is unavailable.");
+async function loadChristmasMusicData(manifest, mode) {
+  if (ratingFeatureMode("christmas-top-100", mode === "preview") !== mode || mode === "hidden") throw new Error("The Christmas Special is unavailable.");
   const sessionSnapshot = capturePrivateSession();
   const entries = manifest?.tracks || [];
   const recordingIds = [...new Set(entries.map(entry => String(entry.musicbrainzRecordingId || "").toLowerCase()).filter(Boolean))];
@@ -1090,8 +1189,10 @@ async function loadChristmasMusicData(manifest) {
 }
 
 async function saveChristmasTrackRating(canonicalRecordingId, rating) {
-  if (!isChristmasFeatureEnabled() || !currentUser) return { ok: false, message: "Sign in to rate this track." };
   const sessionSnapshot = capturePrivateSession();
+  await refreshFeatureStates();
+  assertPrivateSessionCurrent(sessionSnapshot);
+  if (ratingFeatureMode("christmas-top-100") !== "live") return { ok: false, message: "The Christmas Top 100 is currently read-only or hidden." };
   const id = String(canonicalRecordingId || "").toLowerCase(), value = Number(rating);
   if (!/^[0-9a-f-]{36}$/.test(id) || !Number.isInteger(value) || value < 0 || value > 10) return { ok: false, message: "Choose a whole-number rating from 0 to 10." };
   await saveCanonicalRecordingRating(id, value);
@@ -1108,13 +1209,13 @@ function loadChristmasNumberOneAssets() {
     if (!document.querySelector('link[data-bom-christmas-number-one-style]')) {
       const style = document.createElement("link");
       style.rel = "stylesheet";
-      style.href = "bom-christmas-number-one.css?v=3";
+      style.href = "bom-christmas-number-one.css?v=4";
       style.dataset.bomChristmasNumberOneStyle = "1";
       document.head.append(style);
     }
     if (window.BOMChristmasNumberOneUI) { resolve(); return; }
     const script = document.createElement("script");
-    script.src = "bom-christmas-number-one.js?v=3";
+    script.src = "bom-christmas-number-one.js?v=4";
     script.async = true;
     script.onload = resolve;
     script.onerror = () => reject(new Error("The Christmas Number 1 preview could not load."));
@@ -1131,18 +1232,19 @@ async function loadChristmasNumberOneAdminPreview(year, scenario = "leader") {
   const sessionSnapshot = capturePrivateSession();
   const previewYear = Number(year) || Number(new Intl.DateTimeFormat("en-GB", { year: "numeric", timeZone: "Europe/London" }).format(new Date()));
   const previewResults = scenario !== "official";
-  const [{ data: state, error: stateError }, { data: results, error: resultsError }] = await Promise.all([
+  const [preview, standings, release] = await Promise.all([
     supabaseClient.rpc("get_bom_admin_christmas_number_one_preview", { p_year: previewYear }),
     supabaseClient.rpc("get_bom_admin_christmas_number_one_results", {
       p_year: previewYear,
       p_preview: previewResults,
       p_scenario: previewResults ? scenario : "leader"
-    })
+    }),
+    supabaseClient.rpc("get_bom_admin_christmas_number_one_release", { p_year: previewYear })
   ]);
-  if (stateError) throw stateError;
-  if (resultsError) throw resultsError;
+  const error = preview.error || standings.error || release.error;
+  if (error) throw error;
   assertPrivateSessionCurrent(sessionSnapshot);
-  return { state, results };
+  return { state: preview.data, results: standings.data, release: release.data };
 }
 
 async function saveChristmasNumberOneAdminPreviewVote(year, canonicalRecordingId) {
@@ -1172,7 +1274,7 @@ async function resolveChristmasNumberOneAdminPreviewTie(year, canonicalRecording
 }
 
 async function loadChristmasNumberOnePublicState(year) {
-  if (window.BOM_CHRISTMAS_NUMBER_ONE_FEATURE?.enabled !== true) throw new Error("Christmas Number 1 is not enabled.");
+  if (!currentUser || memberFeatureMode("christmas-number-one") === "hidden") throw new Error("Christmas Number 1 is unavailable.");
   const sessionSnapshot = capturePrivateSession();
   const { data, error } = await supabaseClient.rpc("get_bom_christmas_number_one_state", { p_year: Number(year) || null });
   if (error) throw error;
@@ -1181,7 +1283,7 @@ async function loadChristmasNumberOnePublicState(year) {
 }
 
 async function saveChristmasNumberOneVote(year, canonicalRecordingId) {
-  if (window.BOM_CHRISTMAS_NUMBER_ONE_FEATURE?.enabled !== true || !currentUser) throw new Error("Christmas Number 1 voting is unavailable.");
+  if (!currentUser || memberFeatureMode("christmas-number-one") !== "live") throw new Error("Christmas Number 1 voting is unavailable.");
   const sessionSnapshot = capturePrivateSession();
   assertPrivateSessionCurrent(sessionSnapshot);
   const { data, error } = await supabaseClient.rpc("cast_bom_christmas_number_one_vote", {
@@ -1193,7 +1295,7 @@ async function saveChristmasNumberOneVote(year, canonicalRecordingId) {
 }
 
 async function loadChristmasNumberOneArchive() {
-  if (window.BOM_CHRISTMAS_NUMBER_ONE_FEATURE?.enabled !== true) throw new Error("Christmas Number 1 is not enabled.");
+  if (!currentUser || memberFeatureMode("christmas-number-one") === "hidden") throw new Error("Christmas Number 1 is unavailable.");
   const sessionSnapshot = capturePrivateSession();
   const { data, error } = await supabaseClient.rpc("get_bom_christmas_number_one_archive");
   if (error) throw error;
@@ -1209,31 +1311,26 @@ globalThis.mountChristmasNumberOneAdminPreview = async () => {
   return window.BOMChristmasNumberOneUI?.mountAdmin?.(christmasNumberOneAdminPreview) || false;
 };
 
-let christmasNumberOnePublicSync = null;
-async function syncChristmasNumberOnePublicEntry() {
-  const existing = document.querySelector("[data-bom-christmas-number-one-entry]");
-  if (window.BOM_CHRISTMAS_NUMBER_ONE_FEATURE?.enabled !== true || !currentUser) {
-    existing?.remove();
-    return false;
-  }
-  if (christmasNumberOnePublicSync) return christmasNumberOnePublicSync;
+async function openChristmasNumberOne() {
   const sessionSnapshot = capturePrivateSession();
-  const sync = (async () => {
-    try {
-      const state = await loadChristmasNumberOnePublicState();
-      assertPrivateSessionCurrent(sessionSnapshot);
-      if (state?.phase === "disabled" || state?.votingApproved !== true) { existing?.remove(); return false; }
-      await loadChristmasNumberOneAssets();
-      assertPrivateSessionCurrent(sessionSnapshot);
-      return window.BOMChristmasNumberOneUI?.installPublicEntry?.(state) || false;
-    } catch {
-      if (isPrivateSessionCurrent(sessionSnapshot)) existing?.remove();
-      return false;
-    }
-  })();
-  christmasNumberOnePublicSync = sync;
-  try { return await sync; }
-  finally { if (christmasNumberOnePublicSync === sync) christmasNumberOnePublicSync = null; }
+  await refreshFeatureStates();
+  assertPrivateSessionCurrent(sessionSnapshot);
+  if (!currentUser || memberFeatureMode("christmas-number-one") === "hidden") return false;
+  await loadChristmasNumberOneAssets();
+  assertPrivateSessionCurrent(sessionSnapshot);
+  const mode = memberFeatureMode("christmas-number-one");
+  return mode !== "hidden" && (window.BOMChristmasNumberOneUI?.openPublic(mode) || false);
+}
+
+async function manageChristmasNumberOneYear(year, action, winnerId, note) {
+  if (!currentUser || !isAdmin) throw new Error("Christmas Number 1 administration requires an administrator account.");
+  const sessionSnapshot = capturePrivateSession();
+  const { error } = await supabaseClient.rpc("admin_set_bom_christmas_number_one_year", {
+    p_year: year, p_action: action, p_winner_canonical_recording_id: winnerId || null, p_note: note || null
+  });
+  assertPrivateSessionCurrent(sessionSnapshot);
+  if (error) throw error;
+  void refreshFeatureStates(true);
 }
 
 function openUKNumberOnesCollection({ fromHistory = false } = {}) {
@@ -1301,13 +1398,15 @@ window.BOMPresentationBridge = Object.freeze({
   loadGamePreviewPool: (mode, seed) => loadGamePreviewPool(mode, seed),
   showBondSpecial: () => openBondSpecial(),
   showChristmasSpecial: () => openChristmasSpecial(),
-  loadBondMusicData: manifest => loadBondMusicData(manifest),
+  showChristmasNumberOne: () => openChristmasNumberOne(),
+  loadBondMusicData: (manifest, mode) => loadBondMusicData(manifest, mode),
   saveBondTrackRating: (catalogueTrackId, rating) => saveBondTrackRating(catalogueTrackId, rating),
-  loadChristmasMusicData: manifest => loadChristmasMusicData(manifest),
+  loadChristmasMusicData: (manifest, mode) => loadChristmasMusicData(manifest, mode),
   saveChristmasTrackRating: (catalogueTrackId, rating) => saveChristmasTrackRating(catalogueTrackId, rating),
   loadChristmasNumberOneAdminPreview: (year, scenario) => loadChristmasNumberOneAdminPreview(year, scenario),
   saveChristmasNumberOneAdminPreviewVote: (year, canonicalRecordingId) => saveChristmasNumberOneAdminPreviewVote(year, canonicalRecordingId),
   resolveChristmasNumberOneAdminPreviewTie: (year, canonicalRecordingId, note) => resolveChristmasNumberOneAdminPreviewTie(year, canonicalRecordingId, note),
+  manageChristmasNumberOneYear: (year, action, winnerId, note) => manageChristmasNumberOneYear(year, action, winnerId, note),
   loadChristmasNumberOnePublicState: year => loadChristmasNumberOnePublicState(year),
   saveChristmasNumberOneVote: (year, canonicalRecordingId) => saveChristmasNumberOneVote(year, canonicalRecordingId),
   loadChristmasNumberOneArchive: () => loadChristmasNumberOneArchive(),
@@ -2813,9 +2912,7 @@ function updateAdminAccessUI() {
 
  }
 
- if (isAdmin) void globalThis.mountChristmasNumberOneAdminPreview?.().catch(error => {
-   if (christmasNumberOneAdminPreview) christmasNumberOneAdminPreview.innerHTML = `<p class="small" role="status">${escapeHtml(error.message || "Christmas Number 1 preview unavailable.")}</p>`;
- });
+ if (currentUser) void refreshFeatureStates(true);
 
 }
 
@@ -4091,7 +4188,6 @@ function purgePrivateSessionUI() {
     "bomChristmasSpecial",
     "bomChristmasNumberOne"
   ].forEach(closeAndRemovePrivateDialog);
-  document.querySelector("[data-bom-christmas-number-one-entry]")?.remove();
   document.getElementById("accountDropdown")?.remove();
 
   if (profileModal) {
@@ -4123,12 +4219,18 @@ function purgePrivateSessionUI() {
   // Replace it so a later administrator cannot inherit the prior session's
   // selected candidate, preview payload, listeners, or countdown timer.
   if (christmasNumberOneAdminPreview?.isConnected) {
+    window.BOMChristmasNumberOneUI?.unmountAdmin?.(christmasNumberOneAdminPreview);
     const replacement = christmasNumberOneAdminPreview.cloneNode(false);
     replacement.removeAttribute("data-cno-mounted");
     christmasNumberOneAdminPreview.replaceWith(replacement);
     christmasNumberOneAdminPreview = replacement;
   }
-  christmasNumberOnePublicSync = null;
+  const competitionTools = document.getElementById("bomChristmasCompetitionTools");
+  if (competitionTools) competitionTools.open = false;
+  document.getElementById("bomFeatureSettings")?.replaceChildren();
+  window.BOMFeatures?.replace({}, "", false);
+  featureStatesRequest = null;
+  featureStatesLoadedAt = 0;
 
   renderLibrary();
   renderRecommendations();
@@ -5535,7 +5637,7 @@ function renderRecommendations() {
   if (isStageOnePresentation() && window.BOMDiscoverUI) {
     recommendationsList.innerHTML = window.BOMDiscoverUI.render(buildStageOneDiscoverModel());
     window.requestAnimationFrame(() => window.BOMDiscoverUI.updateRowControls(recommendationsList));
-    void syncChristmasNumberOnePublicEntry();
+    void refreshFeatureStates();
     return;
   }
   if (!currentUser) {
@@ -20364,6 +20466,7 @@ earlyAccessAdmin?.addEventListener("submit", async event => {
 });
 
 showOnlySection("recommendationsSection");
+initialiseSeasonalFeatureManagement();
 window.dispatchEvent(new CustomEvent("bom:presentation-ready"));
 
 Promise.resolve(window.BOMEarlyAccess?.init(supabaseClient)).finally(() => refreshSessionUI()).then(async () => {

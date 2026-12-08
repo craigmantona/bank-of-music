@@ -9,7 +9,7 @@
  
  <title>Bank of Music</title>
  
- <link rel="stylesheet" href="style.css?v=93&listening-ui=6&apple-playlists=2&amazon-music=1&soundiiz=2" />
+ <link rel="stylesheet" href="style.css?v=93&listening-ui=6&apple-playlists=2&amazon-music=1&soundiiz=2&seasonal-features=1" />
  <script>
   /* Stage 1 assets are development-only and add no requests to the legacy UI. */
   if (new URLSearchParams(window.location.search).get("ui") !== "legacy") {
@@ -25,13 +25,13 @@
 
     var foundationStyles = document.createElement("link");
     foundationStyles.rel = "stylesheet";
-    foundationStyles.href = "bom-foundation.css?v=56&autocomplete=1";
+    foundationStyles.href = "bom-foundation.css?v=56&autocomplete=1&seasonal-features=1";
     document.head.appendChild(foundationStyles);
 
   }
  </script>
  <script src="https://unpkg.com/@supabase/supabase-js@2"></script>
- <script src="config.js?v=4"></script>
+ <script src="config.js?v=5"></script>
 </head>
  
 <body>
@@ -586,7 +586,15 @@
      </div>
  
      <p id="adminMessage" class="small"></p>
-     <div id="christmasNumberOneAdminPreview" data-admin-only="true"></div>
+     <section class="admin-panel bom-feature-management hidden" data-admin-only="true" aria-labelledby="bomFeatureManagementTitle">
+       <h3 id="bomFeatureManagementTitle">Feature Management</h3>
+       <p id="bomFeatureManagementStatus" class="small" role="status"></p>
+       <div id="bomFeatureSettings"></div>
+       <details id="bomChristmasCompetitionTools">
+         <summary>Christmas Number 1 competition tools</summary>
+         <div id="christmasNumberOneAdminPreview"></div>
+       </details>
+     </section>
      <div id="emailAnnouncementsAdmin"></div>
      <div id="earlyAccessAdmin"></div>
      <div id="adminDashboard"></div>
@@ -649,7 +657,8 @@
   <script src="bom-apple-music-playlist.js?v=3"></script>
   <script src="artist-easter-eggs.js?v=1"></script>
   <script src="bom-email-announcements.js?v=2"></script>
-  <script src="app.js?v=202&autocomplete=2&search-autosave=1&listening-ui=6&email-announcements=2&apple-playlists=2&amazon-music=1&soundiiz=2"></script>
+  <script src="bom-feature-management.js?v=1"></script>
+  <script src="app.js?v=202&autocomplete=2&search-autosave=1&listening-ui=6&email-announcements=2&apple-playlists=2&amazon-music=1&soundiiz=2&seasonal-features=1"></script>
   <script src="bom-admin-catalogue.js?v=10"></script>
 <script>
   if (new URLSearchParams(window.location.search).get("ui") !== "legacy") {
@@ -663,7 +672,7 @@
         artistScript.src = "bom-artist.js?v=13";
         artistScript.addEventListener("load", function () {
           var discoverScript = document.createElement("script");
-          discoverScript.src = "bom-discover.js?v=18&history=10&bond=2&christmas=2";
+          discoverScript.src = "bom-discover.js?v=18&history=10&bond=2&christmas=2&seasonal-features=1";
           discoverScript.addEventListener("load", function () {
             var chartsScript = document.createElement("script");
             chartsScript.src = "bom-charts.js?v=5";

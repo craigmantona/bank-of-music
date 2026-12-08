@@ -4,11 +4,12 @@ import test from "node:test";
 import vm from "node:vm";
 
 const read = path => readFile(new URL(`../${path}`, import.meta.url), "utf8");
-const [config, app, html, client, css, migration, futureGrants, rollback, manifestJson] = await Promise.all([
-  read("config.js"), read("app.js"), read("index.html"), read("bom-christmas-number-one.js"),
+const [app, html, client, css, migration, futureGrants, rollback, manifestJson, featureMigration] = await Promise.all([
+  read("app.js"), read("index.html"), read("bom-christmas-number-one.js"),
   read("bom-christmas-number-one.css"), read("supabase/migrations/20261119120000_bom_christmas_number_one.sql"),
   read("supabase/operations/future-public-launch/20261119123000_bom_christmas_number_one_public_permissions.sql"),
-  read("supabase/operations/20261119_bom_christmas_number_one_rollback.sql"), read("christmas-100.json")
+  read("supabase/operations/20261119_bom_christmas_number_one_rollback.sql"), read("christmas-100.json"),
+  read("supabase/migrations/20261208141841_bom_feature_management.sql")
 ]);
 const manifest = JSON.parse(manifestJson);
 
@@ -19,17 +20,16 @@ function clientHelpers() {
 }
 
 test("the new vote is default-off and has no public navigation or automatic December activation", () => {
-  assert.match(config, /BOM_CHRISTMAS_NUMBER_ONE_FEATURE = Object\.freeze/);
-  assert.match(config, /BOM_CHRISTMAS_NUMBER_ONE_FEATURE[\s\S]*?enabled: false/);
-  assert.match(config, /votingCloses: "20 December at 23:59 UK time"/);
+  assert.match(featureMigration, /\('christmas-number-one', 'admin_preview'\)/);
+  assert.match(featureMigration, /require[s]? approved public RPC grants/);
   assert.doesNotMatch(html, /data-bom-action="christmas-number-one"|Christmas Number 1<\/button>/);
-  assert.match(html, /christmasNumberOneAdminPreview[^>]+data-admin-only="true"/);
+  assert.match(html, /data-admin-only="true" aria-labelledby="bomFeatureManagementTitle"[\s\S]*id="christmasNumberOneAdminPreview"/);
   assert.match(app, /if \(!currentUser \|\| !isAdmin\) throw new Error\("Christmas Number 1 preview requires an administrator account\."\)/);
-  assert.match(app, /BOM_CHRISTMAS_NUMBER_ONE_FEATURE\?\.enabled !== true/);
-  assert.match(app, /state\?\.phase === "disabled" \|\| state\?\.votingApproved !== true/);
+  assert.match(app, /memberFeatureMode\("christmas-number-one"\) !== "live"/);
+  assert.match(app, /competition\.data\?\.votingApproved/);
   assert.match(app, /BOM_DISABLE_OPTIONAL_EDGE_ADMIN_TOOLS !== true/);
-  assert.match(app, /script\.src = "bom-christmas-number-one\.js\?v=3"/);
-  assert.match(app, /style\.href = "bom-christmas-number-one\.css\?v=3"/);
+  assert.match(app, /script\.src = "bom-christmas-number-one\.js\?v=4"/);
+  assert.match(app, /style\.href = "bom-christmas-number-one\.css\?v=4"/);
   assert.equal(/<script[^>]+bom-christmas-number-one\.js/.test(html), false);
 });
 
@@ -53,7 +53,7 @@ test("admin preview voting is isolated and official RPCs remain permission-gated
   assert.match(migration, /officialVotesAffected', false/);
   assert.match(migration, /private\.require_bom_admin\(\)/);
   assert.match(app, /const previewResults = scenario !== "official"/);
-  assert.match(client, /Official results \(read-only\)/);
+  assert.match(client, /Official results and approvals/);
   assert.match(client, /Live official votes · admin only/);
   for (const signature of [
     "cast_bom_christmas_number_one_vote\\(smallint, uuid\\)",
@@ -74,9 +74,9 @@ test("the UI provides search, changeable saved selection, listening links and ad
   assert.match(client, /Preview data only · no official vote, annual approval, result snapshot or audit record is changed/);
   assert.match(app, /resolve_bom_admin_christmas_number_one_preview_tie/);
   assert.match(app, /The catalogue tools could not load, but isolated admin previews remain available/);
-  assert.match(client, /installPublicEntry/);
+  assert.match(client, /manageChristmasNumberOneYear/);
   assert.match(client, /openPublic/);
-  assert.match(client, /data-cno-public-open/);
+  assert.match(client, /data-cno-public-year/);
   assert.match(client, /data-cno-public-confirm/);
   assert.match(client, /Lower-rank vote ties use title A–Z ordering/);
   assert.match(css, /@media\(max-width:760px\)/);
