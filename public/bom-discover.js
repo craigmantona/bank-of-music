@@ -128,13 +128,13 @@
   function historyCard(item, albums) {
     const destination = albums ? item.id : item.resolvedSongId;
     const meta = albums && item.significant ? `${item.age} year anniversary` : albums ? item.originalReleaseDate : `${item.chart_year} · ${item.weeks_at_number_one||1} week${+item.weeks_at_number_one===1?"":"s"} at No.1`;
-    const albumRating = item.rating==null ? "Awaiting 3 community ratings" : `${Number(item.rating).toFixed(1)} / 10${item.ratingCountBand?` · ${esc(item.ratingCountBand)} community ratings`:""}`;
+    const albumRating = item.rating==null ? "Awaiting more community ratings" : `${Number(item.rating).toFixed(1)} / 10${item.ratingCountBand?` · ${esc(item.ratingCountBand)} community ratings`:""}`;
     const communityCountBand = String(item.communityRatingCountBand||""), communityAverage = Number(item.communityAverage);
-    const community = communityCountBand&&Number.isFinite(communityAverage) ? `<span class="bom-v1-history-community"><strong>${communityAverage.toFixed(1)}</strong> / 10 · ${esc(communityCountBand)} community ratings</span>` : `<span class="bom-v1-history-community is-empty">Awaiting 3 community ratings</span>`;
+    const community = communityCountBand&&Number.isFinite(communityAverage) ? `<span class="bom-v1-history-community"><strong>${communityAverage.toFixed(1)}</strong> / 10 · ${esc(communityCountBand)} community ratings</span>` : `<span class="bom-v1-history-community is-empty">Awaiting more community ratings</span>`;
     const personal = item.personalRating==null ? "Not rated by you" : `Your rating · ${item.personalRating} / 10`;
     const historicalId = albums ? "" : ` data-history-id="${esc(item.id)}"`;
     const provisional=item.provisionalRatingSummary, provisionalCountBand=String(provisional?.communityRatingCountBand||""), provisionalAverage=Number(provisional?.communityAverage);
-    const provisionalCommunity=provisionalCountBand&&Number.isFinite(provisionalAverage)?`<span class="bom-v1-history-community"><strong>${provisionalAverage.toFixed(1)}</strong> / 10 · ${esc(provisionalCountBand)} historical ratings</span>`:`<span class="bom-v1-history-community is-empty">Awaiting 3 community ratings</span>`;
+    const provisionalCommunity=provisionalCountBand&&Number.isFinite(provisionalAverage)?`<span class="bom-v1-history-community"><strong>${provisionalAverage.toFixed(1)}</strong> / 10 · ${esc(provisionalCountBand)} historical ratings</span>`:`<span class="bom-v1-history-community is-empty">Awaiting more community ratings</span>`;
     const provisionalPersonal=provisional?.personalRating==null?"Not rated by you":`Your historical rating · ${provisional.personalRating} / 10`;
     const rateable=canRateHistoricalEntry(item);
     const unavailable = !albums&&!destination ? `<small class="bom-v1-history-match-state">${esc(historicalMatchState(item))}</small>${rateable?`<div class="bom-v1-history-ratings is-provisional">${provisionalCommunity}<small>${provisionalPersonal}</small></div>`:""}` : "";
@@ -153,7 +153,7 @@
     if(!canRateHistoricalEntry(item))return `<section class="bom-v1-album-ratings bom-v1-historical-rating-panel is-unavailable" data-historical-rating-panel aria-busy="false"><div><span>Historical recording</span><div class="bom-v1-album-personal bom-v1-historical-personal"><strong>Rating unavailable</strong><small>${esc(historicalMatchState(item))}</small></div></div><p class="bom-v1-historical-rating-note">Ratings are only offered when an entry is confirmed as unresolved, so they cannot be attached to the wrong recording.</p></section>`;
     const authenticated=Boolean(window.BOMPresentationBridge?.getState?.().authenticated), countBand=String(summary?.communityRatingCountBand||""), average=Number(summary?.communityAverage);
     const personal=summary?.personalRating===null||summary?.personalRating===undefined?null:Number(summary.personalRating), hasPersonal=Number.isInteger(personal)&&personal>=0&&personal<=10;
-    const community=countBand&&Number.isFinite(average)?`<strong>${average.toFixed(1)}</strong><span>/ 10</span><small>${esc(countBand)} historical ratings</small>`:`<span class="bom-v1-rating-empty">Awaiting 3 community ratings</span>`;
+    const community=countBand&&Number.isFinite(average)?`<strong>${average.toFixed(1)}</strong><span>/ 10</span><small>${esc(countBand)} historical ratings</small>`:`<span class="bom-v1-rating-empty">Awaiting more community ratings</span>`;
     const controls=authenticated?`<div class="bom-v1-historical-rating-choices" role="group" aria-label="Rate this historical entry from 0 to 10">${Array.from({length:11},(_,rating)=>`<button type="button" data-historical-rating-value="${rating}" aria-label="Rate ${rating} out of 10" aria-pressed="${hasPersonal&&personal===rating}"${pending?" disabled":""}>${rating}</button>`).join("")}</div>${hasPersonal?`<button type="button" class="bom-v1-historical-rating-clear" data-historical-rating-clear${pending?" disabled":""}>Clear rating</button>`:""}`:`<p class="bom-v1-historical-rating-signin">Sign in to add your historical rating.</p>`;
     return `<section class="bom-v1-album-ratings bom-v1-historical-rating-panel${pending?" is-saving":""}" data-historical-rating-panel aria-busy="${pending}"><div><span>Historical community</span><div class="bom-v1-album-community bom-v1-historical-community">${community}</div></div><div><span>Your historical rating</span><div class="bom-v1-album-personal bom-v1-historical-personal"><strong>${hasPersonal?`${personal} / 10`:"Not rated"}</strong>${controls}</div></div><p class="bom-v1-historical-rating-note">Historical chart entry — recording not yet verified</p><p class="bom-v1-historical-rating-status" role="status" aria-live="polite">${esc(message||(pending?"Saving…":""))}</p></section>`;
   }
@@ -233,7 +233,28 @@
     displayHistoricalDetail(item,{origin});
     historicalSelectionPending=false;
   }
-  function load() { if(!loading) loading=Promise.resolve(window.BOMPresentationBridge?.loadHistoricalDiscovery?.()).then(x=>data=x||{albums:[],numberOnes:[]}).catch(()=>data={albums:[],numberOnes:[]}); return loading; }
+  function resetRatingContext() {
+    pauseCarousel();
+    clearTimeout(numberOneTransitionTimer);
+    data = undefined;
+    loading = undefined;
+    dataRefreshComplete = false;
+    lastDiscoverModel = null;
+    historicalDetailItem = null;
+    historicalDetailToken += 1;
+  }
+
+  function load() {
+    if (!loading) {
+      const request = Promise.resolve(window.BOMPresentationBridge?.loadHistoricalDiscovery?.())
+        .catch(() => null)
+        .then((result) => {
+          if (loading === request) data = result || { albums: [], numberOnes: [] };
+        });
+      loading = request;
+    }
+    return loading;
+  }
   function pauseCarousel() { clearTimeout(timer); clearTimeout(numberOneTimer); }
   function updateFeaturedNumberOne(root) {
     const entries=distinctNumberOnes(numberOnes(data?.numberOnes)), slide=root.querySelector(".bom-v1-discovery-slide.is-chart");
@@ -260,9 +281,9 @@
   function setCarousel(root) { root.querySelector(".bom-v1-discovery-track")?.style.setProperty("--bom-slide",index); root.querySelectorAll(".bom-v1-discovery-slide").forEach((x,i)=>{const inactive=i!==index;x.setAttribute("aria-hidden",inactive);x.toggleAttribute("inert",inactive);}); root.querySelectorAll("[data-bom-carousel-go]").forEach((x,i)=>x.setAttribute("aria-current",i===index)); }
   function move(root,delta,manual=true){index=(index+delta+3)%3;if(manual)resumeAt=Date.now()+14000;setCarousel(root);activate(root);}
   function activate(scope=document){pauseCarousel();const root=scope.querySelector?.("[data-bom-discovery-carousel]");if(!root)return;if(!root.dataset.ready){root.dataset.ready="1";let x=0;root.addEventListener("pointerdown",e=>{x=e.clientX;pauseCarousel();});root.addEventListener("pointerup",e=>{if(Math.abs(e.clientX-x)>45)move(root,e.clientX<x?1:-1);else activate(root.parentElement);});root.addEventListener("keydown",e=>{if(["ArrowLeft","ArrowRight"].includes(e.key)){e.preventDefault();move(root,e.key==="ArrowRight"?1:-1)}});root.addEventListener("mouseenter",pauseCarousel);root.addEventListener("focusin",pauseCarousel);root.addEventListener("mouseleave",()=>activate(root.parentElement));root.addEventListener("focusout",e=>{if(!root.contains(e.relatedTarget))activate(root.parentElement);});}if(!matchMedia("(prefers-reduced-motion: reduce)").matches&&Date.now()>=resumeAt)timer=setTimeout(()=>move(root,1,false),7000);scheduleNumberOneRotation(root);}
-  function updateRowControls(root=document){if(!root.querySelector?.(".bom-v1-historical-detail"))setHistoricalDetailHeading(false);root.querySelectorAll?.(".bom-v1-discover-row-shell").forEach(s=>{const r=s.querySelector(".bom-v1-discover-row"),p=s.querySelector(".is-previous"),n=s.querySelector(".is-next"),o=r.scrollWidth>r.clientWidth+2;p.hidden=!o||r.scrollLeft<=2;n.hidden=!o||r.scrollLeft+r.clientWidth>=r.scrollWidth-2;});activate(root);void load().then(()=>{if(!dataRefreshComplete&&root.querySelector?.("[data-bom-discovery-carousel]")){dataRefreshComplete=true;window.BOMPresentationBridge?.refreshDiscover?.();}});}
+  function updateRowControls(root=document){if(!root.querySelector?.(".bom-v1-historical-detail"))setHistoricalDetailHeading(false);root.querySelectorAll?.(".bom-v1-discover-row-shell").forEach(s=>{const r=s.querySelector(".bom-v1-discover-row"),p=s.querySelector(".is-previous"),n=s.querySelector(".is-next"),o=r.scrollWidth>r.clientWidth+2;p.hidden=!o||r.scrollLeft<=2;n.hidden=!o||r.scrollLeft+r.clientWidth>=r.scrollWidth-2;});activate(root);void load().then(()=>{if(root.isConnected!==false&&!dataRefreshComplete&&root.querySelector?.("[data-bom-discovery-carousel]")){dataRefreshComplete=true;window.BOMPresentationBridge?.refreshDiscover?.();}});}
   document.addEventListener("click",e=>{const scroll=e.target.closest("[data-bom-discover-scroll]");if(scroll){document.getElementById(scroll.getAttribute("aria-controls"))?.scrollBy({left:+scroll.dataset.bomDiscoverScroll*500,behavior:"smooth"});return;}const car=e.target.closest("[data-bom-discovery-carousel]"),go=e.target.closest("[data-bom-carousel-go]");if(car&&go){index=+go.dataset.bomCarouselGo;resumeAt=Date.now()+14000;setCarousel(car);activate(car.parentElement);return;}if(car&&e.target.closest("[data-bom-carousel-next]")){move(car,1);return;}const featured=e.target.closest("[data-bom-featured-history-id]");if(featured){const item=distinctNumberOnes(numberOnes(data?.numberOnes)).find(row=>String(row.id)===featured.dataset.bomFeaturedHistoryId);if(item)openHistoricalDetail(item,{origin:"feature",trigger:featured});return;}const ratingButton=e.target.closest("[data-historical-rating-value],[data-historical-rating-clear]");if(ratingButton&&historicalDetailItem&&canRateHistoricalEntry(historicalDetailItem)&&!historicalRatingPending){const root=document.getElementById("recommendationsList"),isClear=ratingButton.hasAttribute("data-historical-rating-clear"),value=isClear?null:Number(ratingButton.dataset.historicalRatingValue),current=historicalDetailItem.provisionalRatingSummary?.personalRating;if(!isClear&&current!==null&&current!==undefined&&Number(current)===value)return;historicalRatingPending=true;updateHistoricalRatingPanel(historicalDetailItem,root,{pending:true});void window.BOMPresentationBridge?.saveHistoricalChartEntryRating?.(Number(historicalDetailItem.id),value).then(result=>{if(result?.ok){if(result.summary)historicalDetailItem.provisionalRatingSummary=result.summary;updateHistoricalRatingPanel(historicalDetailItem,root,{message:result.message||(isClear?"Rating cleared.":`Saved ${value} / 10.`)});}else updateHistoricalRatingPanel(historicalDetailItem,root,{message:result?.message||"Your rating could not be saved. Please try again."});}).catch(()=>updateHistoricalRatingPanel(historicalDetailItem,root,{message:"Your rating could not be saved. Please try again."})).finally(()=>{historicalRatingPending=false;});return;}const action=e.target.closest("[data-bom-action]")?.dataset.bomAction;if(action==="bond-special")void window.BOMPresentationBridge?.showBondSpecial?.();if(action==="quick-rate")window.BOMPresentationBridge?.showQuickRate();if(action==="browse-number-ones")window.BOMPresentationBridge?.showUKNumberOnes?.();if(action==="discover-search")window.BOMPresentationBridge?.showSearch();if(action==="history-back"||action==="discover-retry")window.BOMPresentationBridge?.refreshDiscover();if(action==="historical-detail-back"){window.history.back();return;}if(action==="released-week"||action==="number-ones-week")document.getElementById("recommendationsList").innerHTML=history(action==="released-week"?"released":"number");const a=e.target.closest(".bom-v1-history [data-album-id]");if(a)void window.BOMPresentationBridge?.openAlbumById(a.dataset.albumId);const t=e.target.closest(".bom-v1-history [data-track-id]");if(t?.dataset.trackId){const item=data?.numberOnes?.find(row=>String(row.id)===t.dataset.historyId);if(item)openHistoricalDetail(item,{origin:"history",trigger:t});else void window.BOMPresentationBridge?.openTrackById(t.dataset.trackId,t);return;}const historical=e.target.closest(".bom-v1-history [data-history-id]");if(historical){const item=data?.numberOnes?.find(row=>String(row.id)===historical.dataset.historyId);openHistoricalDetail(item);}});
-  document.addEventListener("keydown",e=>{const card=e.target.closest(".bom-v1-history-card,.bom-v1-music-card");if(card&&["Enter"," "].includes(e.key)){e.preventDefault();card.click();}});
+  document.addEventListener("keydown",e=>{const card=e.target.closest(".bom-v1-history-card,.bom-v1-music-card");if(card===e.target&&["Enter"," "].includes(e.key)){e.preventDefault();card.click();}});
   document.addEventListener("click", event => {
     const album = event.target.closest(".bom-v1-discover .bom-v1-music-card");
     if (!album) return;
@@ -277,5 +298,5 @@
   window.addEventListener("focus",syncChristmasSeason);
   window.addEventListener("pageshow",syncChristmasSeason);
   window.BOMDiscoverHelpers=Object.freeze({currentLondonWeek,occurrenceInWeek,chartCoversWeek,releases,numberOnes,distinctNumberOnes,canRateHistoricalEntry,historicalRatingPanel,historicalDetailBackLabel,christmasEnabled,nextChristmasBoundary,christmasBoundaryDelay,syncChristmasSeason,comingSoonGames,gamesTeaser});
-  window.BOMDiscoverUI=Object.freeze({render,renderLoading:skeleton,renderError:()=>`<article class="bom-v1-discover">${window.BOMUI.SectionState({title:"Discover couldn’t load.",actionLabel:"Try again",action:"discover-retry"})}</article>`,updateRowControls,openHistoricalDetail});
+  window.BOMDiscoverUI=Object.freeze({render,renderLoading:skeleton,renderError:()=>`<article class="bom-v1-discover">${window.BOMUI.SectionState({title:"Discover couldn’t load.",actionLabel:"Try again",action:"discover-retry"})}</article>`,updateRowControls,openHistoricalDetail,resetRatingContext});
 })();

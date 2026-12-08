@@ -43,7 +43,7 @@ function createRaceContext(ownerResponse) {
       title: "Public album",
       discover_track_count: 2,
       discover_rounded_average: 8,
-      discover_rating_count_band: "3–5"
+      discover_rating_count_band: "2–5"
     }]
   });
   vm.runInContext(section("let currentUser = null;", "let missingArtistArtworkRows"), context);
@@ -52,6 +52,7 @@ function createRaceContext(ownerResponse) {
     let allAlbums = [];
     let allAlbumRatings = [];
     let discoverAlbumStatsById = new Map();
+    let communityAlbumRatingSummariesById = new Map();
     const mergedCommunityRows = [];
     function mergeCommunityAlbumRatingSummaries(rows) { mergedCommunityRows.push(...rows); }
     function normaliseCommunityRatingCountBand(value) { return ["3–5", "6–10", "11+"].includes(value) ? value : ""; }
@@ -88,7 +89,8 @@ test("a delayed Discover response from account A cannot repopulate account B rat
     JSON.stringify(ratings),
     JSON.stringify([{ user_id: "account-b", album_id: 9, rating: 6 }])
   );
-  assert.equal(vm.runInContext("allAlbums[0].title", context), "Public album", "safe public catalogue work is retained");
+  assert.equal(vm.runInContext("allAlbums.length", context), 0);
+  assert.equal(vm.runInContext("mergedCommunityRows.length", context), 0, "stale audience data is discarded");
 });
 
 test("an owner-row helper rejects rather than returning account A rows after a switch", async () => {
@@ -249,4 +251,97 @@ test("delayed same-artist enrichment from account A cannot repaint account B det
 
   assert.equal(renderWrites.some((value) => value.startsWith("account-a:")), false);
   assert.equal(renderWrites.at(-1), "account-b:enriched");
+});
+
+test("replacing Discover on account changes rebinds album navigation and discards old content", () => {
+  class DiscoverContainer extends EventTarget {
+    isConnected = true;
+    children = ["previous account"];
+    cloneNode(deep) {
+      assert.equal(deep, false);
+      const clone = new DiscoverContainer();
+      clone.children = [];
+      return clone;
+    }
+    replaceWith() { this.isConnected = false; }
+  }
+  const first = new DiscoverContainer();
+  const destinations = [];
+  const context = vm.createContext({
+    first,
+    Event,
+    document: { querySelector: () => null, getElementById: () => null },
+    window: { BOMDiscoverUI: { resetRatingContext() {} } },
+    isStageOnePresentation: () => false,
+    renderLibrary() {},
+    renderRecommendations() {},
+    getAlbumArtworkUrl: () => "",
+    triggerSelectedArtistEasterEgg() {},
+    showOnlySection: (section) => destinations.push(section),
+    scrollSelectedDetailToTop() {},
+    renderSelectedItem() {}
+  });
+  vm.runInContext(section("let currentUser = null;", "let missingArtistArtworkRows"), context);
+  vm.runInContext(`
+    let recommendationsList = first;
+    let profileModal = null, selectedItemDetail = null, selectedItem = null;
+    let christmasNumberOneAdminPreview = null, christmasNumberOnePublicSync = null;
+    let globalAlbumCharts = null, ageAlbumCharts = null;
+    let lastTrackRatingInteractionAt = 0, lastMusicProviderInteractionAt = 0;
+    let allAlbums = [{ id: 7, title: "Fixture record" }];
+    function invalidatePrivateSessionState() {
+      selectedItem = null;
+      purgePrivateSessionUI();
+    }
+    function activateAlbum() {
+      const card = { dataset: { albumId: 7 }, closest(selector) {
+        return selector === '[data-library-type="album"][data-album-id]' ? this : null;
+      } };
+      const click = new Event("click", { cancelable: true });
+      Object.defineProperty(click, "target", { value: card });
+      recommendationsList.dispatchEvent(click);
+    }
+  `, context);
+  vm.runInContext(section("function closeAndRemovePrivateDialog", "function invalidatePrivateSessionState"), context);
+  vm.runInContext(section("function bindCardClicks", "bindCardClicks(albumsList);"), context);
+
+  vm.runInContext('activateAlbum(); setCurrentUser({ id: "one" }); activateAlbum();', context);
+  assert.equal(first.isConnected, false);
+  assert.equal(vm.runInContext("recommendationsList.children.length", context), 0);
+  vm.runInContext('setCurrentUser({ id: "two" }); activateAlbum(); setCurrentUser(null); activateAlbum();', context);
+  assert.deepEqual(destinations, Array(4).fill("detailSection"));
+});
+
+test("a two-account chart response cannot repaint the chart after sign-out or switching accounts", async () => {
+  let pending;
+  const chart = { innerHTML: "" };
+  const context = vm.createContext({
+    document: { getElementById: () => chart },
+    window: { BOMChartsUI: {
+      renderLoading: () => "Loading",
+      render: () => "Member-only average"
+    } },
+    isStageOnePresentation: () => true,
+    fixChartSectionHeadings() {},
+    supabaseClient: { from() {
+      return {
+        select() { return this; },
+        order() { return this; },
+        limit() { return pending.promise; }
+      };
+    } }
+  });
+  vm.runInContext(section("let currentUser = null;", "let missingArtistArtworkRows"), context);
+  vm.runInContext("function invalidatePrivateSessionState() {}", context);
+  vm.runInContext(section("async function loadCharts()", "function buildStageOneChartsModel"), context);
+  for (const next of ["null", '{ id: "another-member" }']) {
+    pending = deferred();
+    vm.runInContext('setCurrentUser({ id: "first-member" })', context);
+    const load = vm.runInContext("loadCharts()", context);
+    vm.runInContext("setCurrentUser(" + next + ")", context);
+    chart.innerHTML = "New session";
+    pending.resolve({ data: [{ rounded_average: 8.5, rating_count_band: "2–5" }], error: null });
+    await load;
+    assert.equal(chart.innerHTML, "New session");
+  }
 });

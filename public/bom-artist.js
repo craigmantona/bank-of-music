@@ -65,7 +65,7 @@
   function sortedAlbums() {
     const albums = [...(currentModel?.albums || [])];
     if (discographySort === "community") {
-      const bandRank = (band) => band === "11+" ? 3 : band === "6–10" ? 2 : band === "3–5" ? 1 : 0;
+      const bandRank = (band) => band === "11+" ? 3 : band === "6–10" ? 2 : (band === "2–5" || band === "3–5") ? 1 : 0;
       return albums.sort((a, b) => (b.community?.average ?? -1) - (a.community?.average ?? -1) || bandRank(b.community?.countBand) - bandRank(a.community?.countBand) || String(a.releaseDate || "9999").localeCompare(String(b.releaseDate || "9999")) || a.title.localeCompare(b.title));
     }
     if (discographySort === "personal") {
@@ -78,7 +78,7 @@
     const attributes = album.albumId
       ? `data-library-type="album" data-album-id="${escapeHtml(album.albumId)}"`
       : `data-artist-album-index="${album.sourceIndex}"`;
-    const community = album.community ? `${album.community.average.toFixed(1)} <small>/ 10 community · ${escapeHtml(album.community.countBand)} ratings</small>` : album.albumId ? "Awaiting 3 ratings" : "Not yet in BOM";
+    const community = album.community ? `${album.community.average.toFixed(1)} <small>/ 10 community · ${escapeHtml(album.community.countBand)} ratings</small>` : album.albumId ? "Awaiting more ratings" : "Not yet in BOM";
     const personal = album.personal !== null ? `<span class="bom-v1-artist-album-personal">You ${album.personal} / 10</span>` : "";
     const exclude = album.canExclude
       ? `<button type="button" class="secondary-btn" data-bom-exclude-remote-album="${escapeHtml(album.sourceIndex)}">Exclude from BOM</button>`
@@ -120,7 +120,7 @@
     const tracks = currentModel.topTracks.slice(0, trackLimit);
     target.innerHTML = tracks.length
       ? tracks.map(trackRow).join("")
-      : window.BOMUI.SectionState({ title: "Awaiting more community ratings", message: "Community track ratings appear after at least 3 members rate them." });
+      : window.BOMUI.SectionState({ title: "Awaiting more community ratings", message: "Community track ratings will appear as more members rate them." });
     if (action) {
       const canExpand = currentModel.topTracks.length > 10;
       action.hidden = !canExpand;

@@ -25,7 +25,7 @@ function loadRatingsUI() {
 
 test("Stage 2E loads only within the Stage 1 asset chain", () => {
   assert.match(html, /get\("ui"\) !== "legacy"/);
-  assert.match(html, /bom-ratings\.js\?v=3/);
+  assert.match(html, /bom-ratings\.js\?v=4/);
   assert.match(html, /app\.js\?v=\d+&autocomplete=2&search-autosave=1&listening-ui=6/);
   assert.match(app, /isStageOnePresentation\(\) && window\.BOMRatingsUI/);
 });
@@ -69,8 +69,8 @@ test("personal scores remain visible while a low-data community score explains t
   }, "albums");
 
   assert.match(output, /<small>You<\/small><strong>9<\/strong>/);
-  assert.match(output, /<small>Community<\/small><strong>3 ratings needed<\/strong>/);
-  assert.match(output, /Community score appears after 3 members rate this/);
+  assert.match(output, /<small>Community<\/small><strong>More ratings needed<\/strong>/);
+  assert.match(output, /More ratings are needed for a community score/);
 });
 
 test("Ratings controls support collection-scale filtering and sorting", () => {

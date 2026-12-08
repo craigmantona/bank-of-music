@@ -35,7 +35,7 @@ function loadChartsUI() {
 
 test("Stage 2D loads in the approved default chain", () => {
   assert.match(html, /get\("ui"\) !== "legacy"/);
-  assert.match(html, /bom-charts\.js\?v=4/);
+  assert.match(html, /bom-charts\.js\?v=5/);
   assert.match(html, /app\.js\?v=\d+&autocomplete=2&search-autosave=1&listening-ui=6/);
   assert.match(app, /isStageOnePresentation\(\) && window\.BOMChartsUI/);
 });
@@ -71,7 +71,7 @@ test("Charts render scannable album and track rankings with useful context", () 
   const ui = loadChartsUI();
   const model = {
     albums: [{ id: 1, title: "A Very Long Album Title That Still Needs to Wrap Cleanly", artist: "The Artist", year: "1977", artworkUrl: "cover.jpg", averageRating: 9.5, ratingCountBand: "11+" }],
-    tracks: [{ id: 2, title: "A Track", artist: "The Artist", albumTitle: "The Album", year: "1977", artworkUrl: "", averageRating: 9.5, ratingCountBand: "3–5" }]
+    tracks: [{ id: 2, title: "A Track", artist: "The Artist", albumTitle: "The Album", year: "1977", artworkUrl: "", averageRating: 9.5, ratingCountBand: "2–5" }]
   };
   const albums = ui.render(model, "albums");
   assert.match(albums, /Top 10 Albums/);
@@ -84,6 +84,7 @@ test("Charts render scannable album and track rankings with useful context", () 
   const tracks = ui.render(model, "tracks");
   assert.match(tracks, /Top 10 Tracks/);
   assert.match(tracks, /The Artist · The Album · 1977/);
+  assert.match(tracks, /2–5 community ratings/);
   assert.match(tracks, /Artwork unavailable/);
   assert.match(tracks, /data-chart-type="song"/);
 });
@@ -91,8 +92,8 @@ test("Charts render scannable album and track rankings with useful context", () 
 test("Charts include loading, empty and retryable error states", () => {
   const ui = loadChartsUI();
   assert.match(ui.renderLoading(), /aria-busy="true"/);
-  assert.match(ui.render({ albums: [], tracks: [] }, "albums"), /at least 3 members have rated an album/);
-  assert.match(ui.render({ albums: [], tracks: [] }, "tracks"), /at least 3 members have rated a track/);
+  assert.match(ui.render({ albums: [], tracks: [] }, "albums"), /enough members have rated an album/);
+  assert.match(ui.render({ albums: [], tracks: [] }, "tracks"), /enough members have rated a track/);
   assert.match(ui.renderError(), /The charts couldn’t load/);
   assert.match(ui.renderError(), /Try again/);
   assert.match(app, /refreshCharts: \(\) => loadCharts\(\)/);
@@ -127,6 +128,8 @@ test("Charts hydrate only matching recording context and chart-provided aggregat
     ]
   };
   const context = {
+    capturePrivateSession: () => ({}),
+    assertPrivateSessionCurrent() {},
     fullCatalogueReady: false,
     allAlbums: [{ id: 1 }, { id: 2 }, { id: 3 }],
     allSongs: [],
@@ -169,6 +172,8 @@ test("Charts hydrate only matching recording context and chart-provided aggregat
 test("Charts reuse an already loaded full catalogue", async () => {
   let calls = 0;
   const context = {
+    capturePrivateSession: () => ({}),
+    assertPrivateSessionCurrent() {},
     fullCatalogueReady: true,
     async fetchRowsInChunks() {
       calls += 1;
@@ -202,6 +207,8 @@ test("Charts do not hydrate conflicting raw recording ratings", async () => {
     ]
   };
   const context = {
+    capturePrivateSession: () => ({}),
+    assertPrivateSessionCurrent() {},
     fullCatalogueReady: false,
     allAlbums: [{ id: 1 }, { id: 2 }],
     allSongs: [],

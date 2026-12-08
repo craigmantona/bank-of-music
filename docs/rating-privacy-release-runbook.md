@@ -12,16 +12,17 @@ This runbook is intentionally operational. Incident evidence and detailed vulner
 - Confirm the production Data API exposes only the intended schemas and does not expose `private`.
 - Obtain explicit approval before changing production.
 
-## Public privacy contract
+## Community rating privacy contract
 
-- Publish a community statistic only after three distinct members have rated the item.
-- Round a published community average to the nearest half point.
-- Publish only the count bands `3–5`, `6–10` and `11+`; do not publish an exact community count.
+- Publish community statistics to signed-in members from two distinct rating accounts. Guest access starts at three distinct rating accounts. The database enforces the threshold for each audience.
+- The REST data interface defaults to three distinct rating accounts for legacy clients, including signed-in ones. Updated clients opt in with `x-bom-community-ratings: 2`. The server also requires a signed-in, non-anonymous member. The updated client bypasses HTTP caches for these requests and resets community data when the account changes.
+- Round published community averages to the nearest half point.
+- Use the count bands `2–5`, `6–10` and `11+` for members, and `3–5`, `6–10` and `11+` for guests. Suppress exact counts.
 - Keep each member's exact personal ratings available to that member.
 - Keep public top-ten albums private by default. Publish them only after the member explicitly enables the account setting, and stop publishing them as soon as the member disables it.
 - Label rounded, banded values as community statistics. When the threshold is not met, show a friendly insufficient-community-ratings message rather than a zero or a misleading average.
 
-These controls reduce small-sample and differencing precision but do not eliminate collusion risk. In particular, three coordinated participants may still learn about their own cohort. Delayed publication would reduce timing correlation but would not prevent that attack and would make the site feel stale, so it is not part of this release. Reassess the threshold and publication cadence if the community model or threat profile changes.
+Rounding and count bands reduce inference precision. The two-account member threshold carries a residual risk when a member knows the other contributor or can compare a score over time. Multiple accounts controlled by one person also reduce the number of independent contributors. Delayed publication would reduce timing correlation but would not prevent that attack and would make the site feel stale, so it is not part of this release. Reassess the threshold and publication cadence if the community model or threat profile changes.
 
 ## Backup and recovery gate
 

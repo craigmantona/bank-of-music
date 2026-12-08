@@ -30,6 +30,8 @@ function localContext(rows) {
       ["3–5", "6–10", "11+"].includes(String(value || "").trim())
         ? String(value).trim()
         : "",
+    capturePrivateSession: () => ({}),
+    assertPrivateSessionCurrent() {},
     Map, Number, String
   };
   vm.createContext(context);

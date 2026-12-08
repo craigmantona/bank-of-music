@@ -649,30 +649,30 @@
   <script src="bom-apple-music-playlist.js?v=3"></script>
   <script src="artist-easter-eggs.js?v=1"></script>
   <script src="bom-email-announcements.js?v=2"></script>
-  <script src="app.js?v=200&autocomplete=2&search-autosave=1&listening-ui=6&email-announcements=2&apple-playlists=2&amazon-music=1&soundiiz=2"></script>
+  <script src="app.js?v=202&autocomplete=2&search-autosave=1&listening-ui=6&email-announcements=2&apple-playlists=2&amazon-music=1&soundiiz=2"></script>
   <script src="bom-admin-catalogue.js?v=10"></script>
 <script>
   if (new URLSearchParams(window.location.search).get("ui") !== "legacy") {
     var foundationScript = document.createElement("script");
-    foundationScript.src = "bom-foundation.js?v=12&autocomplete=2";
+    foundationScript.src = "bom-foundation.js?v=13&autocomplete=2";
     foundationScript.addEventListener("load", function () {
       var albumScript = document.createElement("script");
-      albumScript.src = "bom-album.js?v=11";
+      albumScript.src = "bom-album.js?v=12";
       albumScript.addEventListener("load", function () {
         var artistScript = document.createElement("script");
-        artistScript.src = "bom-artist.js?v=12";
+        artistScript.src = "bom-artist.js?v=13";
         artistScript.addEventListener("load", function () {
           var discoverScript = document.createElement("script");
-          discoverScript.src = "bom-discover.js?v=17&history=10&bond=2&christmas=2";
+          discoverScript.src = "bom-discover.js?v=18&history=10&bond=2&christmas=2";
           discoverScript.addEventListener("load", function () {
             var chartsScript = document.createElement("script");
-            chartsScript.src = "bom-charts.js?v=4";
+            chartsScript.src = "bom-charts.js?v=5";
             chartsScript.addEventListener("load", function () {
               var ratingsScript = document.createElement("script");
-              ratingsScript.src = "bom-ratings.js?v=3";
+              ratingsScript.src = "bom-ratings.js?v=4";
               ratingsScript.addEventListener("load", function () {
                 var searchScript = document.createElement("script");
-                searchScript.src = "bom-search.js?v=3";
+                searchScript.src = "bom-search.js?v=4";
                 searchScript.addEventListener("load", function () {
                   window.BOMPresentationBridge && window.BOMPresentationBridge.refreshDiscover();
                 });

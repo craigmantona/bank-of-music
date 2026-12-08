@@ -20,7 +20,7 @@ function loadSearchUI() {
 
 test("Stage 3 search presentation loads only in the Stage 1 chain", () => {
   assert.match(html, /get\("ui"\) !== "legacy"/);
-  assert.match(html, /bom-search\.js\?v=3/);
+  assert.match(html, /bom-search\.js\?v=4/);
   assert.match(app, /isStageOnePresentation\(\) && window\.BOMSearchUI/);
 });
 
@@ -39,8 +39,8 @@ test("universal results retain existing selection and expansion contracts", () =
   assert.match(output, /data-group="songs" data-index="0"/);
   assert.match(output, /9\.0/);
   assert.match(output, /11\+ community ratings/);
-  assert.match(output, /Awaiting 3 ratings/);
-  assert.doesNotMatch(output.match(/data-result-group="artists"[\s\S]*?<\/article>/)?.[0] || "", /Awaiting 3 ratings/);
+  assert.match(output, /Awaiting more ratings/);
+  assert.doesNotMatch(output.match(/data-result-group="artists"[\s\S]*?<\/article>/)?.[0] || "", /Awaiting more ratings/);
 
   const externalOnly = loadSearchUI().render({
     query: "Discovery",
@@ -48,7 +48,7 @@ test("universal results retain existing selection and expansion contracts", () =
     albums: [{ index: 0, title: "External album", artist: "Artist", community: null, communityEligible: false }],
     songs: [{ index: 0, title: "External track", artist: "Artist", community: null, communityEligible: false }]
   });
-  assert.doesNotMatch(externalOnly, /Awaiting 3 ratings/);
+  assert.doesNotMatch(externalOnly, /Awaiting more ratings/);
 });
 
 test("search preserves existing requests, ranking and selection handlers", () => {

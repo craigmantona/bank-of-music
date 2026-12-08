@@ -21,7 +21,7 @@
     const hasCommunity = Boolean(track?.communityRatingCountBand);
     const community = hasCommunity
       ? `Community ${Number(track.communityAverage).toFixed(1)} / 10 · ${escapeHtml(track.communityRatingCountBand)} ratings`
-      : track?.available && track.canonicalRecordingId ? "Awaiting 3 community ratings" : "Community rating unavailable";
+      : track?.available && track.canonicalRecordingId ? "Awaiting more community ratings" : "Community rating unavailable";
     const personal = track?.personalRating;
     const spotify = /^[A-Za-z0-9]{22}$/.test(track?.spotifyId || "") ? `<a class="bom-xmas-spotify spotify-open-externally-btn" href="https://open.spotify.com/track/${track.spotifyId}" target="_blank" rel="noopener noreferrer">Open in Spotify<span class="sr-only">: ${escapeHtml(entry.title)} by ${escapeHtml(entry.artist)}</span></a>` : "";
     const bandRank = track?.communityRatingCountBand === "11+" ? 3 : track?.communityRatingCountBand === "6–10" ? 2 : hasCommunity ? 1 : 0;
@@ -71,7 +71,7 @@
         if (!cardElement.hidden && state.view === "community" && cardElement.dataset.communityRated === "false" && !dividerAdded) {
           const divider = document.createElement("h2");
           divider.className = "bom-xmas-divider";
-          divider.textContent = "Awaiting 3 Ratings";
+          divider.textContent = "Awaiting More Ratings";
           list.append(divider);
           dividerAdded = true;
         }
