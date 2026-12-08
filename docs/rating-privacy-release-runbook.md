@@ -15,6 +15,7 @@ This runbook is intentionally operational. Incident evidence and detailed vulner
 ## Community rating privacy contract
 
 - Publish community statistics to signed-in members from two distinct rating accounts. Guest access starts at three distinct rating accounts. The database enforces the threshold for each audience.
+- The REST data interface defaults to three distinct rating accounts for legacy clients, including signed-in ones. Updated clients opt in with `x-bom-community-ratings: 2`. The server also requires a signed-in, non-anonymous member. The updated client bypasses HTTP caches for these requests and resets community data when the account changes.
 - Round published community averages to the nearest half point.
 - Use the count bands `2–5`, `6–10` and `11+` for members, and `3–5`, `6–10` and `11+` for guests. Suppress exact counts.
 - Keep each member's exact personal ratings available to that member.

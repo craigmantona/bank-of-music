@@ -1323,7 +1323,13 @@ test("community rating membership gates two-account scores across public project
   assert.deepEqual(await rawRatingSnapshot(db), before);
 
   const guest = (sql) => asRole(db, "anon", null, sql);
-  const member = (sql) => asRole(db, "authenticated", USERS.three, sql);
+  const interfaceV2 = (role, userId, callback, version = "2") => withinRole(db, role, userId, async () => {
+    await db.query("select set_config('request.headers', $1, true)",
+      [JSON.stringify({ "x-bom-community-ratings": version })]);
+    return callback();
+  });
+  const member = (sql) => interfaceV2("authenticated", USERS.three, () => db.query(sql));
+  const legacyMember = (sql) => asRole(db, "authenticated", USERS.three, sql);
   const albums = "select album_id, rounded_average::float8 as average, rating_count_band as band from community_album_rating_summaries order by album_id";
   const charts = "select item_id, rating_count_band from album_rating_charts order by item_id";
   const tracks = "select distinct rating_key, rating_count_band from community_song_rating_summaries order by rating_key";
@@ -1334,6 +1340,18 @@ test("community rating membership gates two-account scores across public project
   const quickRate = "select get_quick_rate_year('bom-tracks', 2001) payload";
 
   assert.deepEqual((await guest(albums)).rows, [{ album_id: 1, average: 8, band: "3–5" }]);
+  // A retained signed-in tab uses the same routes without the v2 header.
+  for (const sql of [albums, charts, tracks, trackCharts, discover, search]) {
+    assert.deepEqual((await legacyMember(sql)).rows, (await guest(sql)).rows);
+    const guestWithHeader = await interfaceV2("anon", null, () => db.query(sql));
+    assert.deepEqual(guestWithHeader.rows, (await guest(sql)).rows);
+  }
+  assert.deepEqual(
+    (await interfaceV2("authenticated", USERS.three, () => db.query(albums), "unknown")).rows,
+    (await guest(albums)).rows
+  );
+  assert.equal((await legacyMember(historical)).rows[0].community_rating_count_band, null);
+  assert.equal((await legacyMember(quickRate)).rows[0].payload.entries.find(row => row.id === 3).community_rating_count_band, null);
   assert.deepEqual((await member(albums)).rows, [
     { album_id: 1, average: 8, band: "2–5" },
     { album_id: 2, average: 8, band: "2–5" }
@@ -1357,10 +1375,10 @@ test("community rating membership gates two-account scores across public project
   assert.equal((await member(quickRate)).rows[0].payload.entries.find(row => row.id === 3).community_rating_count_band, "2–5");
 
   assert.deepEqual(
-    (await asRole(db, "authenticated", null, albums)).rows,
+    (await interfaceV2("authenticated", null, () => db.query(albums))).rows,
     (await guest(albums)).rows
   );
-  await withinRole(db, "authenticated", USERS.three, async () => {
+  await interfaceV2("authenticated", USERS.three, async () => {
     await db.query("select set_config('request.jwt.claims', $1, true)", ['{"is_anonymous":true}']);
     assert.equal((await db.query(albums)).rows.length, 1);
     assert.equal((await db.query(albums)).rows[0].band, "3–5");
@@ -1376,19 +1394,19 @@ test("community rating membership gates two-account scores across public project
   assert.equal((await asRole(db, "authenticated", USERS.admin, "select rating from ratings where album_id=2")).rows.length, 2);
 
   // Write through existing owner permissions and cross both publication boundaries.
-  await withinRole(db, "authenticated", USERS.three, async () => {
+  await interfaceV2("authenticated", USERS.three, async () => {
     await db.query("insert into ratings (user_id, album_id, rating) values ($1, 2, 10)", [USERS.three]);
     assert.deepEqual((await db.query(albums)).rows.at(-1), { album_id: 2, average: 8.5, band: "2–5" });
     await db.exec("set local role anon");
     assert.deepEqual((await db.query(albums)).rows.at(-1), { album_id: 2, average: 8.5, band: "3–5" });
   });
-  await withinRole(db, "authenticated", USERS.two, async () => {
+  await interfaceV2("authenticated", USERS.two, async () => {
     await db.exec("delete from ratings where album_id = 2; delete from song_ratings where song_id = 3");
     assert.equal((await db.query(albums)).rows.length, 1);
     assert.equal((await db.query(trackCharts)).rows.length, 0);
   });
   // Removing the third account leaves two accounts across multiple occurrences.
-  await withinRole(db, "authenticated", USERS.three, async () => {
+  await interfaceV2("authenticated", USERS.three, async () => {
     await db.exec("delete from song_ratings where song_id = 2");
     assert.equal((await db.query(tracks)).rows.length, 2);
     await db.exec("set local role anon");

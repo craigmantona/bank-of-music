@@ -311,3 +311,37 @@ test("replacing Discover on account changes rebinds album navigation and discard
   vm.runInContext('setCurrentUser({ id: "two" }); activateAlbum(); setCurrentUser(null); activateAlbum();', context);
   assert.deepEqual(destinations, Array(4).fill("detailSection"));
 });
+
+test("a two-account chart response cannot repaint the chart after sign-out or switching accounts", async () => {
+  let pending;
+  const chart = { innerHTML: "" };
+  const context = vm.createContext({
+    document: { getElementById: () => chart },
+    window: { BOMChartsUI: {
+      renderLoading: () => "Loading",
+      render: () => "Member-only average"
+    } },
+    isStageOnePresentation: () => true,
+    fixChartSectionHeadings() {},
+    supabaseClient: { from() {
+      return {
+        select() { return this; },
+        order() { return this; },
+        limit() { return pending.promise; }
+      };
+    } }
+  });
+  vm.runInContext(section("let currentUser = null;", "let missingArtistArtworkRows"), context);
+  vm.runInContext("function invalidatePrivateSessionState() {}", context);
+  vm.runInContext(section("async function loadCharts()", "function buildStageOneChartsModel"), context);
+  for (const next of ["null", '{ id: "another-member" }']) {
+    pending = deferred();
+    vm.runInContext('setCurrentUser({ id: "first-member" })', context);
+    const load = vm.runInContext("loadCharts()", context);
+    vm.runInContext("setCurrentUser(" + next + ")", context);
+    chart.innerHTML = "New session";
+    pending.resolve({ data: [{ rounded_average: 8.5, rating_count_band: "2–5" }], error: null });
+    await load;
+    assert.equal(chart.innerHTML, "New session");
+  }
+});

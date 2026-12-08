@@ -7,20 +7,24 @@ lock table public.ratings, public.song_ratings,
   public.historical_chart_entry_ratings, public.songs
   in share row exclusive mode;
 
-create function private.is_community_rating_member()
+create function private.can_read_member_community_ratings()
 returns boolean
 language sql
 stable
 security invoker
 set search_path = ''
 as $$
-  select current_user = 'authenticated'
+  -- The versioned interface is opt-in. Retained tabs and other legacy
+  -- clients omit this header, even when they have a member token.
+  select (nullif(current_setting('request.headers', true), '')::jsonb
+      ->> 'x-bom-community-ratings') = '2'
+    and current_user = 'authenticated'
     and (select auth.uid()) is not null
     and ((select auth.jwt()) ->> 'is_anonymous') is distinct from 'true';
 $$;
 
-revoke all on function private.is_community_rating_member() from public;
-grant execute on function private.is_community_rating_member()
+revoke all on function private.can_read_member_community_ratings() from public;
+grant execute on function private.can_read_member_community_ratings()
   to anon, authenticated, service_role;
 
 alter table public.community_album_rating_summaries set schema private;
@@ -30,7 +34,7 @@ drop policy "Thresholded album summaries are readable" on private.community_albu
 create policy "Community summaries respect the audience threshold"
   on private.community_album_rating_summaries
   for select to anon, authenticated
-  using (guest_eligible or (select private.is_community_rating_member()));
+  using (guest_eligible or (select private.can_read_member_community_ratings()));
 
 create view public.community_album_rating_summaries
 with (security_invoker = true, security_barrier = true)
@@ -38,11 +42,11 @@ as
 select album_id,
   rounded_average,
   case when rating_count_band = '3–5'
-    and (select private.is_community_rating_member()) then '2–5'
+    and (select private.can_read_member_community_ratings()) then '2–5'
     else rating_count_band end as rating_count_band
 from private.community_album_rating_summaries
 -- Apply the guest threshold even when a maintenance or game definer bypasses RLS.
-where guest_eligible or (select private.is_community_rating_member());
+where guest_eligible or (select private.can_read_member_community_ratings());
 
 revoke all on public.community_album_rating_summaries from public, anon, authenticated, service_role;
 grant select on public.community_album_rating_summaries to anon, authenticated, service_role;
@@ -54,7 +58,7 @@ drop policy "Thresholded song summaries are readable" on private.community_song_
 create policy "Community summaries respect the audience threshold"
   on private.community_song_rating_summaries
   for select to anon, authenticated
-  using (guest_eligible or (select private.is_community_rating_member()));
+  using (guest_eligible or (select private.can_read_member_community_ratings()));
 
 create view public.community_song_rating_summaries
 with (security_invoker = true, security_barrier = true)
@@ -62,11 +66,11 @@ as
 select rating_key, canonical_song_id, song_id,
   rounded_average,
   case when rating_count_band = '3–5'
-    and (select private.is_community_rating_member()) then '2–5'
+    and (select private.can_read_member_community_ratings()) then '2–5'
     else rating_count_band end as rating_count_band
 from private.community_song_rating_summaries
 -- Apply the guest threshold even when a maintenance or game definer bypasses RLS.
-where guest_eligible or (select private.is_community_rating_member());
+where guest_eligible or (select private.can_read_member_community_ratings());
 
 revoke all on public.community_song_rating_summaries from public, anon, authenticated, service_role;
 grant select on public.community_song_rating_summaries to anon, authenticated, service_role;
@@ -78,7 +82,7 @@ drop policy "Thresholded historical summaries are readable" on private.community
 create policy "Community summaries respect the audience threshold"
   on private.community_historical_chart_rating_summaries
   for select to anon, authenticated
-  using (guest_eligible or (select private.is_community_rating_member()));
+  using (guest_eligible or (select private.can_read_member_community_ratings()));
 
 create view public.community_historical_chart_rating_summaries
 with (security_invoker = true, security_barrier = true)
@@ -86,11 +90,11 @@ as
 select chart_entry_id,
   rounded_average,
   case when rating_count_band = '3–5'
-    and (select private.is_community_rating_member()) then '2–5'
+    and (select private.can_read_member_community_ratings()) then '2–5'
     else rating_count_band end as rating_count_band
 from private.community_historical_chart_rating_summaries
 -- Apply the guest threshold even when a maintenance or game definer bypasses RLS.
-where guest_eligible or (select private.is_community_rating_member());
+where guest_eligible or (select private.can_read_member_community_ratings());
 
 revoke all on public.community_historical_chart_rating_summaries from public, anon, authenticated, service_role;
 grant select on public.community_historical_chart_rating_summaries to anon, authenticated, service_role;

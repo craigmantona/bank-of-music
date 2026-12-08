@@ -298,6 +298,6 @@ test("Discover startup adds no aggregate request fan-out", () => {
 });
 
 test("the secure frontend transition has a fresh production cache key", () => {
-  assert.match(index, /<script src="app\.js\?v=201&/);
+  assert.match(index, /<script src="app\.js\?v=202&/);
   assert.doesNotMatch(index, /<script src="app\.js\?v=199&/);
 });

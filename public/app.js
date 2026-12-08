@@ -25,7 +25,21 @@ const supabaseClient = window.supabase.createClient(
 
   window.SUPABASE_URL,
 
-  window.SUPABASE_ANON_KEY
+  window.SUPABASE_ANON_KEY,
+
+  {
+    global: {
+      fetch(input, options) {
+        const url = new URL(input instanceof Request ? input.url : input);
+        if (url.origin !== new URL(window.SUPABASE_URL).origin || !url.pathname.startsWith("/rest/v1/")) {
+          return window.fetch(input, options);
+        }
+        const headers = new Headers(options?.headers ?? (input instanceof Request ? input.headers : undefined));
+        headers.set("x-bom-community-ratings", "2");
+        return window.fetch(input, { ...options, headers, cache: "no-store" });
+      }
+    }
+  }
 
 );
 
