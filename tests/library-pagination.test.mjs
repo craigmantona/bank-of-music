@@ -18,10 +18,17 @@ function makeRows(length, prefix) {
   }));
 }
 
-function createLibraryContext(tableRows, fail = null) {
+function createLibraryContext(tableRows, fail = null, currentUser = { id: "listener" }) {
   const calls = [];
+  const expectedUserId = currentUser?.id || null;
+  const capturePrivateSession = (userId = expectedUserId) => ({ userId: userId || null, generation: 1 });
+  const isPrivateSessionCurrent = snapshot => snapshot?.userId === expectedUserId && snapshot?.generation === 1;
+  const assertPrivateSessionCurrent = snapshot => {
+    if (!isPrivateSessionCurrent(snapshot)) throw new Error("stale private session");
+  };
   const supabaseClient = {
     from(table) {
+      const filters = [];
       const query = {
         select(columns) {
           calls.push([table, "select", columns]);
@@ -31,13 +38,18 @@ function createLibraryContext(tableRows, fail = null) {
           calls.push([table, "order", column, options]);
           return this;
         },
+        eq(column, value) {
+          filters.push([column, value]);
+          return this;
+        },
         async range(from, to) {
           calls.push([table, "range", from, to]);
           if (fail?.table === table && fail?.from === from && fail.remaining !== 0) {
             if (Number.isInteger(fail.remaining)) fail.remaining -= 1;
             return { data: null, error: new Error(fail.message) };
           }
-          return { data: (tableRows[table] || []).slice(from, to + 1), error: null };
+          const rows = (tableRows[table] || []).filter(row => filters.every(([column, value]) => row[column] === value));
+          return { data: rows.slice(from, to + 1), error: null };
         }
       };
       return query;
@@ -51,8 +63,20 @@ function createLibraryContext(tableRows, fail = null) {
     allSongs: [],
     allAlbumRatings: [],
     allSongRatings: [],
+    communityAlbumRatingSummariesById: new Map(),
+    communitySongRatingSummariesByKey: new Map(),
+    adminAlbumRatingCountsById: new Map(),
+    adminSongRatingCountsById: new Map(),
     allCanonicalRecordings: [],
-    followedArtists: []
+    followedArtists: [],
+    excludedReleaseGroupIds: new Set(),
+    discoverAlbumStatsById: new Map(),
+    currentUser,
+    isAdmin: false,
+    capturePrivateSession,
+    isPrivateSessionCurrent,
+    assertPrivateSessionCurrent,
+    normaliseCommunityRatingCountBand: value => ["3–5", "6–10", "11+"].includes(value) ? value : ""
   });
   vm.runInContext(
     extract("async function fetchAllRows", "async function followArtistByName"),
@@ -68,7 +92,11 @@ test("loadLibrary loads all 1,141 albums and preserves title ordering", async ()
     songs: [],
     ratings: [],
     song_ratings: [],
-    followed_artists: []
+    community_album_rating_summaries: [],
+    community_song_rating_summaries: [],
+    canonical_recordings: [],
+    followed_artists: [],
+    catalogue_release_group_exclusions: []
   });
 
   await context.loadLibrary();
@@ -118,7 +146,7 @@ test("simultaneous catalogue callers share one successful underlying load", asyn
   const results = await Promise.all([context.loadLibrary(), context.loadLibrary(), context.loadLibrary()]);
 
   assert.equal(results.length, 3);
-  for (const table of ["albums", "songs", "ratings", "song_ratings", "canonical_recordings", "followed_artists", "catalogue_release_group_exclusions"]) {
+  for (const table of ["albums", "songs", "ratings", "song_ratings", "community_album_rating_summaries", "community_song_rating_summaries", "canonical_recordings", "followed_artists", "catalogue_release_group_exclusions"]) {
     assert.equal(calls.filter(call => call[0] === table && call[1] === "range").length, 1, table);
   }
 });
@@ -137,12 +165,15 @@ test("a failed shared catalogue load clears so a later call can retry", async ()
   assert.equal(calls.filter(call => call[0] === "albums" && call[1] === "range").length, 2);
 });
 
-test("loadLibrary paginates ratings, song ratings, and followed artists", async () => {
+test("loadLibrary paginates owner ratings, privacy-safe summaries, and followed artists", async () => {
   const tableRows = {
     albums: [],
     songs: [],
-    ratings: makeRows(1001, "Rating"),
-    song_ratings: makeRows(1002, "Song rating"),
+    ratings: makeRows(1001, "Rating").map(row => ({ ...row, user_id: "listener", album_id: row.id, rating: 8 })),
+    song_ratings: makeRows(1002, "Song rating").map(row => ({ ...row, user_id: "listener", song_id: row.id, canonical_song_id: null, rating: 7 })),
+    community_album_rating_summaries: makeRows(1001, "Album summary").map(row => ({ album_id: row.id, rounded_average: 8, rating_count_band: "3–5" })),
+    community_song_rating_summaries: makeRows(1002, "Song summary").map(row => ({ rating_key: `song:${row.id}`, song_id: row.id, canonical_song_id: null, rounded_average: 7, rating_count_band: "3–5" })),
+    canonical_recordings: [],
     followed_artists: makeRows(1003, "Artist")
   };
   const { context, calls } = createLibraryContext(tableRows);
@@ -152,15 +183,23 @@ test("loadLibrary paginates ratings, song ratings, and followed artists", async 
   assert.equal(context.allAlbumRatings.length, 1001);
   assert.equal(context.allSongRatings.length, 1002);
   assert.equal(context.followedArtists.length, 1003);
-  for (const table of ["ratings", "song_ratings", "followed_artists"]) {
+  for (const table of ["ratings", "song_ratings", "community_album_rating_summaries", "community_song_rating_summaries", "followed_artists"]) {
     assert.deepEqual(calls.filter(call => call[0] === table && call[1] === "range").map(call => call.slice(2)), [
       [0, 999],
       [1000, 1999]
     ]);
   }
-  assert.equal(calls.find(call => call[0] === "ratings" && call[1] === "select")?.[2], "user_id, album_id, rating");
-  assert.equal(calls.find(call => call[0] === "song_ratings" && call[1] === "select")?.[2], "user_id, song_id, canonical_song_id, rating");
+  assert.equal(calls.find(call => call[0] === "ratings" && call[1] === "select")?.[2], "user_id,album_id,rating");
+  assert.equal(calls.find(call => call[0] === "song_ratings" && call[1] === "select")?.[2], "user_id,song_id,canonical_song_id,rating");
   assert.equal(calls.find(call => call[0] === "followed_artists" && call[1] === "select")?.[2], "artist_name");
+});
+
+test("signed-out full catalogue loading never requests raw rating rows", async () => {
+  const { context, calls } = createLibraryContext({ albums: [], songs: [] }, null, null);
+  await context.loadLibrary();
+  assert.equal(calls.some(call => ["ratings", "song_ratings"].includes(call[0])), false);
+  assert.equal(context.allAlbumRatings.length, 0);
+  assert.equal(context.allSongRatings.length, 0);
 });
 
 test("search and Quick Rate retain their existing pagination implementations", () => {

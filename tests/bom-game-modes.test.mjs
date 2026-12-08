@@ -36,6 +36,9 @@ test("Quickfire filters weak comparisons and never repeats a session pair", () =
   assert.match(quickfire, /!state\.seen\.has\(id\)/);
   assert.match(quickfire, /state\.seen\.add\(id\)/);
   assert.match(quickfire, /data-qf-rate/);
+  assert.match(quickfire, /r\.rounded_average/);
+  assert.match(quickfire, /r\.rating_count_band/);
+  assert.doesNotMatch(quickfire, /r\.average_rating|r\.rating_count\b/);
 });
 
 test("daily snapshots use Europe London dates and remain frozen", () => {
@@ -87,6 +90,10 @@ test("daily guests get practice behaviour and sharing is spoiler-free", () => {
   assert.match(results, /navigator\.share/);
   assert.match(results, /wa\.me/);
   assert.match(results, /data-daily-copy/);
+  assert.match(daily, /left_rounded_average/);
+  assert.match(daily, /right_rounded_average/);
+  assert.match(daily, /rating_count_band/);
+  assert.doesNotMatch(daily, /left_average_rating|right_average_rating|rating_count\b/);
 });
 
 test("readiness and publication include both games without eager loading", () => {

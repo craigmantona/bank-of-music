@@ -5518,6 +5518,88 @@ button.song-album-link {
     rgba(255, 255, 255, 0.035);
 }
 
+.profile-sharing-settings {
+  border-color: rgba(34, 245, 167, 0.28);
+  background:
+    radial-gradient(
+      circle at top left,
+      rgba(34, 245, 167, 0.12),
+      transparent 38%
+    ),
+    rgba(255, 255, 255, 0.035);
+}
+
+.profile-sharing-copy {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(250px, 0.72fr);
+  align-items: center;
+  gap: 24px;
+}
+
+.profile-sharing-copy h3 {
+  margin: 0 0 7px;
+}
+
+.profile-sharing-copy p,
+.profile-sharing-owner-note {
+  margin: 0;
+}
+
+.profile-sharing-toggle {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-height: 68px;
+  padding: 13px 15px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.055);
+  cursor: pointer;
+}
+
+.profile-sharing-toggle:focus-within {
+  outline: 3px solid rgba(34, 245, 167, 0.5);
+  outline-offset: 3px;
+}
+
+.profile-sharing-toggle input {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  margin: 0;
+  accent-color: var(--green);
+}
+
+.profile-sharing-toggle span,
+.profile-sharing-toggle small {
+  display: block;
+}
+
+.profile-sharing-toggle strong {
+  color: #f5f7f4;
+}
+
+.profile-sharing-toggle small {
+  margin-top: 3px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.profile-sharing-toggle:has(input:disabled) {
+  cursor: not-allowed;
+  opacity: 0.62;
+}
+
+.profile-sharing-owner-note {
+  margin-top: 14px;
+  color: var(--green);
+}
+
+#publicTopAlbumsMessage {
+  min-height: 20px;
+  margin: 8px 0 0;
+}
+
 .spotify-settings-panel {
   border-color: rgba(29, 185, 84, 0.34);
   background:
@@ -5661,6 +5743,11 @@ button.song-album-link {
 
   .settings-panel {
     padding: 18px;
+  }
+
+  .profile-sharing-copy {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
   }
 
   .settings-actions {

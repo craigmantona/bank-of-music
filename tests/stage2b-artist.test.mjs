@@ -12,8 +12,8 @@ const [html, app, artist, styles] = await Promise.all([
 
 test("Stage 2B loads only with the opt-in Stage 1 presentation", () => {
   assert.match(html, /get\("ui"\) !== "legacy"/);
-  assert.match(html, /bom-album\.js\?v=10/);
-  assert.match(html, /bom-artist\.js\?v=11/);
+  assert.match(html, /bom-album\.js\?v=11/);
+  assert.match(html, /bom-artist\.js\?v=12/);
   assert.match(app, /if \(isStageOnePresentation\(\)\)[\s\S]*renderStageOneArtist/);
 });
 
@@ -44,6 +44,8 @@ test("Discography supports release, community and personal ordering", () => {
   assert.match(artist, /value="personal">Highest personally rated/);
   assert.match(artist, /data-library-type="album"/);
   assert.match(artist, /data-artist-album-index/);
+  assert.match(artist, /Awaiting 3 ratings/);
+  assert.match(artist, /at least 3 members rate them/);
 });
 
 test("only admins can exclude uncatalogued MusicBrainz albums from artist cards", () => {
@@ -100,11 +102,12 @@ test("top tracks deduplicate shared ratings by recording identity and prefer the
       { id: 99, title: "The Singles", original_release_date: "2005-01-01", cover_art_url: "singles.jpg" },
       { id: 20, title: "A Different Album", original_release_date: "2002-01-01", cover_art_url: "different.jpg" }
     ],
-    getSongAverage: () => ({ avg: 8.5, count: 2 }),
+    getSongAverage: () => ({ avg: 8.5, band: "3–5" }),
     getYourSongRating: () => 8,
     getAlbumNameById: () => "",
     getAlbumArtworkUrl: album => album?.cover_art_url || "",
-    isLikelyStudioAlbum: album => album?.title !== "The Singles"
+    isLikelyStudioAlbum: album => album?.title !== "The Singles",
+    getCommunityRatingBandRank: value => value === "11+" ? 3 : value === "6–10" ? 2 : value === "3–5" ? 1 : 0
   };
   vm.runInNewContext(app.slice(identityStart, identityEnd), context);
   const preferenceStart = app.indexOf("function getPreferredSongOccurrence");
@@ -121,11 +124,11 @@ test("top tracks deduplicate shared ratings by recording identity and prefer the
   assert.equal(ranked.length, 2);
   assert.deepEqual(JSON.parse(JSON.stringify(ranked[0])), {
     songId: 2, title: "Island in the Sun", albumId: 10, albumTitle: "Weezer (Green Album)",
-    albumYear: "2001", artworkUrl: "green.jpg", community: { average: 8.5, count: 2 }, personal: 8, rank: 1
+    albumYear: "2001", artworkUrl: "green.jpg", community: { average: 8.5, countBand: "3–5" }, personal: 8, rank: 1
   });
   assert.deepEqual(JSON.parse(JSON.stringify(ranked[1])), {
     songId: 3, title: "Island in the Sun", albumId: 20, albumTitle: "A Different Album",
-    albumYear: "2002", artworkUrl: "different.jpg", community: { average: 8.5, count: 2 }, personal: 8, rank: 1
+    albumYear: "2002", artworkUrl: "different.jpg", community: { average: 8.5, countBand: "3–5" }, personal: 8, rank: 1
   });
 });
 

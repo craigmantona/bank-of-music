@@ -20,7 +20,7 @@ function loadSearchUI() {
 
 test("Stage 3 search presentation loads only in the Stage 1 chain", () => {
   assert.match(html, /get\("ui"\) !== "legacy"/);
-  assert.match(html, /bom-search\.js\?v=2/);
+  assert.match(html, /bom-search\.js\?v=3/);
   assert.match(app, /isStageOnePresentation\(\) && window\.BOMSearchUI/);
 });
 
@@ -28,7 +28,7 @@ test("universal results retain existing selection and expansion contracts", () =
   const output = loadSearchUI().render({
     query: "Radiohead",
     artists: [{ index: 0, name: "Radiohead", country: "GB" }],
-    albums: [{ index: 0, title: "OK Computer", artist: "Radiohead", year: "1997", artworkUrl: "cover.jpg", community: { average: 9.1, count: 50 } }],
+    albums: [{ index: 0, title: "OK Computer", artist: "Radiohead", year: "1997", artworkUrl: "cover.jpg", community: { average: 9, countBand: "11+" } }],
     songs: [{ index: 0, title: "Paranoid Android", artist: "Radiohead", albumTitle: "OK Computer", year: "1997" }]
   });
   assert.match(output, /Artists/);
@@ -37,7 +37,18 @@ test("universal results retain existing selection and expansion contracts", () =
   assert.match(output, /data-group="artists" data-index="0"/);
   assert.match(output, /data-group="albums" data-index="0"/);
   assert.match(output, /data-group="songs" data-index="0"/);
-  assert.match(output, /9\.1/);
+  assert.match(output, /9\.0/);
+  assert.match(output, /11\+ community ratings/);
+  assert.match(output, /Awaiting 3 ratings/);
+  assert.doesNotMatch(output.match(/data-result-group="artists"[\s\S]*?<\/article>/)?.[0] || "", /Awaiting 3 ratings/);
+
+  const externalOnly = loadSearchUI().render({
+    query: "Discovery",
+    artists: [],
+    albums: [{ index: 0, title: "External album", artist: "Artist", community: null, communityEligible: false }],
+    songs: [{ index: 0, title: "External track", artist: "Artist", community: null, communityEligible: false }]
+  });
+  assert.doesNotMatch(externalOnly, /Awaiting 3 ratings/);
 });
 
 test("search preserves existing requests, ranking and selection handlers", () => {

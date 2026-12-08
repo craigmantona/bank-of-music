@@ -58,6 +58,9 @@ test("private preview is authorized by the server and simulations never write", 
   assert.match(preview, /UNOFFICIAL PREVIEW/);
   assert.match(foundation, /state\.isAdmin \? '<button[^']+game-preview/);
   assert.match(app, /get_bom_admin_game_preview_pool/);
+  assert.match(preview, /r\.rounded_average/);
+  assert.match(preview, /r\.rating_count_band/);
+  assert.doesNotMatch(preview, /r\.average_rating|r\.rating_count\b/);
 });
 
 test("preview rollout denies every official game RPC to application roles", () => {

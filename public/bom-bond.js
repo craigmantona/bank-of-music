@@ -25,10 +25,10 @@
   }
 
   function entryCard(entry, track, index) {
-    const community = track?.communityRatingCount > 0
-      ? `<span>Community ${Number(track.communityAverage).toFixed(1)} / 10 · ${track.communityRatingCount} rating${track.communityRatingCount === 1 ? "" : "s"}</span>`
-      : `<span>Community ranking unavailable</span>`;
-    return `<article class="bom-007-track${entry.bonus ? " is-bonus" : ""}" data-bond-entry data-year="${entry.year}" data-bonus="${Boolean(entry.bonus)}" data-rated="${track?.personalRating === null || track?.personalRating === undefined ? "false" : "true"}" data-personal="${track?.personalRating ?? -1}" data-community="${track?.communityRatingCount > 0 ? Number(track.communityAverage) : -1}" tabindex="-1" style="--bond-order:${index}"><div class="bom-007-track-number" aria-hidden="true">${String(index + 1).padStart(2, "0")}</div><div class="bom-007-track-copy"><p>${entry.year} · ${escapeHtml(entry.bondActor)}${entry.instrumental ? " · INSTRUMENTAL" : ""}</p><h2>${escapeHtml(entry.themeTitle)}</h2><h3>${escapeHtml(entry.filmTitle)}</h3><span>${escapeHtml(entry.originalPerformer)}</span>${entry.bonus ? `<strong>${escapeHtml(entry.bonusLabel)}</strong>` : ""}${entry.note ? `<small>${escapeHtml(entry.note)}</small>` : ""}${community}</div>${ratingControl(entry, track?.personalRating ?? null)}<p class="bom-007-save-status" role="status" aria-live="polite"></p></article>`;
+    const community = track?.communityRatingCountBand
+      ? `<span>Community ${Number(track.communityAverage).toFixed(1)} / 10 · ${escapeHtml(track.communityRatingCountBand)} ratings</span>`
+      : `<span>Awaiting 3 community ratings</span>`;
+    return `<article class="bom-007-track${entry.bonus ? " is-bonus" : ""}" data-bond-entry data-year="${entry.year}" data-bonus="${Boolean(entry.bonus)}" data-rated="${track?.personalRating === null || track?.personalRating === undefined ? "false" : "true"}" data-personal="${track?.personalRating ?? -1}" data-community="${track?.communityRatingCountBand ? Number(track.communityAverage) : -1}" tabindex="-1" style="--bond-order:${index}"><div class="bom-007-track-number" aria-hidden="true">${String(index + 1).padStart(2, "0")}</div><div class="bom-007-track-copy"><p>${entry.year} · ${escapeHtml(entry.bondActor)}${entry.instrumental ? " · INSTRUMENTAL" : ""}</p><h2>${escapeHtml(entry.themeTitle)}</h2><h3>${escapeHtml(entry.filmTitle)}</h3><span>${escapeHtml(entry.originalPerformer)}</span>${entry.bonus ? `<strong>${escapeHtml(entry.bonusLabel)}</strong>` : ""}${entry.note ? `<small>${escapeHtml(entry.note)}</small>` : ""}${community}</div>${ratingControl(entry, track?.personalRating ?? null)}<p class="bom-007-save-status" role="status" aria-live="polite"></p></article>`;
   }
 
   function render(dialog, manifest, data) {

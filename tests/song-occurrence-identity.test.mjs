@@ -80,23 +80,22 @@ test("catalogue occurrences remain separate while user ratings may follow confir
   assert.doesNotMatch(app, /from\("songs"\)[\s\S]{0,200}?onConflict:\s*"external_source,external_id"/);
 });
 
-test("community ratings are shared by confirmed recording and count each user once", () => {
+test("community ratings use privacy-safe recording summaries", () => {
+  const firstCanonicalId = "11111111-1111-4111-8111-111111111111";
+  const secondCanonicalId = "22222222-2222-4222-8222-222222222222";
   const context = vm.createContext({
     allSongs: [
-      { id: 11, external_source: "musicbrainz", external_id: "11111111-1111-4111-8111-111111111111" },
-      { id: 22, external_source: "musicbrainz", external_id: "11111111-1111-4111-8111-111111111111" },
-      { id: 33, external_source: "musicbrainz", external_id: "22222222-2222-4222-8222-222222222222" }
+      { id: 11, canonical_song_id: firstCanonicalId },
+      { id: 22, canonical_song_id: firstCanonicalId },
+      { id: 33, canonical_song_id: secondCanonicalId }
     ],
-    allSongRatings: [
-      { user_id: "alice", song_id: 11, rating: 8 },
-      { user_id: "alice", song_id: 22, rating: 8 },
-      { user_id: "bob", song_id: 11, rating: 10 },
-      { user_id: "carol", song_id: 33, rating: 2 },
-      { user_id: "dave", song_id: 33, rating: 0 }
-    ]
+    communitySongRatingSummariesByKey: new Map([
+      [`canonical:${firstCanonicalId}`, { avg: 9, count: 3 }],
+      [`canonical:${secondCanonicalId}`, { avg: 7, count: 4 }]
+    ])
   });
   vm.runInContext(extract("function getSongAverage", "function getYourAlbumRating"), context);
   vm.runInContext(extract("function getConfirmedMusicBrainzRecordingId", "function getPreferredSongOccurrence"), context);
-  assert.deepEqual(JSON.parse(JSON.stringify(context.getSongAverage(22))), { avg: 9, count: 2 });
-  assert.deepEqual(JSON.parse(JSON.stringify(context.getSongAverage(33))), { avg: 1, count: 2 });
+  assert.deepEqual(JSON.parse(JSON.stringify(context.getSongAverage(22))), { avg: 9, count: 3 });
+  assert.deepEqual(JSON.parse(JSON.stringify(context.getSongAverage(33))), { avg: 7, count: 4 });
 });

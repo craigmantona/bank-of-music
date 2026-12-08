@@ -13,13 +13,26 @@ function extract(start, end) {
 function createStartupContext({ session = { user: { id: "user-1" } }, authError = null, loadResults = [] } = {}) {
   const events = [];
   let loadIndex = 0;
-  const context = vm.createContext({
+  let context;
+  const setCurrentUser = nextUser => {
+    const previousUserId = context.currentUser?.id || "";
+    context.currentUser = nextUser;
+    return previousUserId;
+  };
+  const capturePrivateSession = () => ({ userId: context.currentUser?.id || null, generation: 1 });
+  const isPrivateSessionCurrent = snapshot => snapshot?.userId === (context.currentUser?.id || null) && snapshot?.generation === 1;
+  context = vm.createContext({
     console: { error: (...args) => events.push(["console", ...args]) },
     currentUser: null,
+    setCurrentUser,
+    capturePrivateSession,
+    isPrivateSessionCurrent,
+    isStalePrivateSessionError: () => false,
     authMessage: {},
     passwordRecovery: null,
     supabaseClient: { auth: { getSession: async () => ({ data: { session }, error: authError }) } },
     ensureUserProfile: async () => {},
+    reconcilePrivateRatingSession: async () => {},
     updateSessionUI: () => events.push(["session-ui", context.currentUser?.id || null]),
     setMessage: (_target, message) => events.push(["message", message]),
     renderStageOneDiscoverLoading: () => events.push(["discover-loading"]),
@@ -80,11 +93,21 @@ test("genuine session restoration failure retains bounded auth failure behaviour
 test("auth-state catalogue rejection is explicitly handled", async () => {
   const events = [];
   let authHandler;
-  const context = vm.createContext({
+  let context;
+  const setCurrentUser = nextUser => {
+    const previousUserId = context.currentUser?.id || "";
+    context.currentUser = nextUser;
+    return previousUserId;
+  };
+  context = vm.createContext({
     currentUser: null,
+    setCurrentUser,
+    capturePrivateSession: () => ({ userId: context.currentUser?.id || null, generation: 1 }),
+    isPrivateSessionCurrent: snapshot => snapshot?.userId === (context.currentUser?.id || null) && snapshot?.generation === 1,
     passwordRecovery: null,
     supabaseClient: { auth: { onAuthStateChange: handler => { authHandler = handler; } } },
     ensureUserProfile: async () => {},
+    reconcilePrivateRatingSession: async () => {},
     updateSessionUI: () => events.push("session-ui"),
     refreshDiscoverUI: async () => { throw new Error("render failure"); },
     handleCatalogueLoadFailure: () => { events.push("handled"); return false; }

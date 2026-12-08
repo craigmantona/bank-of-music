@@ -55,7 +55,7 @@ function albumDetail(trackCount) {
 test("Stage 2A remains opt-in and loads after the approved foundation", () => {
   assert.match(html, /get\("ui"\) !== "legacy"/);
   assert.match(html, /foundationScript\.addEventListener\("load"/);
-  assert.match(html, /bom-album\.js\?v=10/);
+  assert.match(html, /bom-album\.js\?v=11/);
   assert.match(app, /if \(isStageOnePresentation\(\)\)/);
 });
 
@@ -72,6 +72,63 @@ test("normalized Album and Track models retain first-class ratings", () => {
   assert.match(app, /getYourSongRating\(savedSong\.id\)/);
   assert.match(app, /buildCompactTrackRatingControl\(savedSong\.id, personal\)/);
   assert.match(app, /buildCompactAlbumRatingControl\(albumId, personal\)/);
+});
+
+test("low-data community scores explain the threshold without hiding personal ratings", () => {
+  const document = { addEventListener() {}, getElementById() { return null; }, querySelectorAll() { return []; } };
+  const window = {
+    BOMUI: {
+      Skeleton: () => "loading",
+      SectionState: ({ title, message }) => `${title}|${message}`
+    }
+  };
+  vm.runInNewContext(album, { window, document, Number, String, Date, Intl });
+  const output = window.BOMAlbumUI.render({
+    albumId: 42,
+    title: "Private Favourite",
+    artist: "Test Artist",
+    artworkUrl: "",
+    releaseDate: "2001",
+    releaseDatePrecision: "year",
+    trackCount: 1,
+    durationMs: 0,
+    community: null,
+    personal: 9,
+    albumRatingControlHtml: '<strong data-personal-album>9 / 10</strong>',
+    tracks: [{
+      index: 0,
+      number: 1,
+      songId: 7,
+      title: "Owner-rated track",
+      artist: "Test Artist",
+      durationMs: 0,
+      community: null,
+      personal: 8,
+      ratingControlHtml: '<strong data-personal-track>8 / 10</strong>'
+    }]
+  });
+
+  assert.match(output, /Awaiting 3 community ratings/);
+  assert.match(output, /Awaiting 3 ratings/);
+  assert.match(output, /data-personal-album>9 \/ 10/);
+  assert.match(output, /data-personal-track>8 \/ 10/);
+  assert.doesNotMatch(output, /No community ratings|Be the first/);
+
+  const externalOutput = window.BOMAlbumUI.render({
+    albumId: null,
+    title: "External discovery",
+    artist: "Test Artist",
+    artworkUrl: "",
+    releaseDate: "2001",
+    releaseDatePrecision: "year",
+    trackCount: 0,
+    durationMs: 0,
+    community: null,
+    personal: null,
+    tracks: []
+  });
+  assert.match(externalOutput, /Community rating unavailable/);
+  assert.doesNotMatch(externalOutput, /Awaiting 3 community ratings/);
 });
 
 test("People Watching discovery detail keeps its 19 release tracks and never adopts orphan catalogue songs", () => {

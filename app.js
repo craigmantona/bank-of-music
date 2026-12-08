@@ -75,7 +75,7 @@ const albumsList = document.getElementById("albumsList");
 
 const songsList = document.getElementById("songsList");
 
-const recommendationsList = document.getElementById("recommendationsList");
+let recommendationsList = document.getElementById("recommendationsList");
 
 const loadChartsBtn = document.getElementById("loadChartsBtn");
 const globalAlbumCharts = document.getElementById("globalAlbumCharts");
@@ -97,7 +97,7 @@ const adminRefreshBtn = document.getElementById("adminRefreshBtn");
 const missingArtistArtworkBtn = document.getElementById("missingArtistArtworkBtn");
 
 const adminMessage = document.getElementById("adminMessage");
-const christmasNumberOneAdminPreview = document.getElementById("christmasNumberOneAdminPreview");
+let christmasNumberOneAdminPreview = document.getElementById("christmasNumberOneAdminPreview");
 
 const profileModal = document.getElementById("profileModal") || createProfileModal();
 
@@ -137,6 +137,49 @@ function loadHistoricalCoverAllowlist() {
 }
 
 let currentUser = null;
+let privateSessionGeneration = 0;
+
+const STALE_PRIVATE_SESSION_CODE = "STALE_PRIVATE_SESSION";
+
+function capturePrivateSession(userId = currentUser?.id || "") {
+  return {
+    generation: privateSessionGeneration,
+    userId: String(userId || "")
+  };
+}
+
+function isPrivateSessionCurrent(snapshot) {
+  return Boolean(snapshot) &&
+    snapshot.generation === privateSessionGeneration &&
+    snapshot.userId === String(currentUser?.id || "");
+}
+
+function stalePrivateSessionError() {
+  const error = new Error("The signed-in account changed while private data was loading.");
+  error.name = "StalePrivateSessionError";
+  error.code = STALE_PRIVATE_SESSION_CODE;
+  return error;
+}
+
+function assertPrivateSessionCurrent(snapshot) {
+  if (!isPrivateSessionCurrent(snapshot)) throw stalePrivateSessionError();
+}
+
+function isStalePrivateSessionError(error) {
+  return error?.code === STALE_PRIVATE_SESSION_CODE;
+}
+
+function setCurrentUser(nextUser) {
+  const previousUserId = String(currentUser?.id || "");
+  const next = nextUser || null;
+  const nextUserId = String(next?.id || "");
+  currentUser = next;
+  if (previousUserId !== nextUserId) {
+    privateSessionGeneration += 1;
+    invalidatePrivateSessionState();
+  }
+  return previousUserId;
+}
 let missingArtistArtworkRows = null;
 let missingArtistArtworkFilter = "all";
 
@@ -151,6 +194,15 @@ let allSongs = [];
 let allAlbumRatings = [];
 
 let allSongRatings = [];
+
+// Raw rating rows are private and these arrays contain only the signed-in
+// member's rows (except inside explicitly guarded administrator tooling).
+// Community data is kept separately so it can only come from privacy-safe
+// database projections.
+let communityAlbumRatingSummariesById = new Map();
+let communitySongRatingSummariesByKey = new Map();
+let adminAlbumRatingCountsById = new Map();
+let adminSongRatingCountsById = new Map();
 
 let allCanonicalRecordings = [];
 let loadedArtistIdentities = [];
@@ -621,9 +673,9 @@ function resetHistoricalChartRatingCacheForViewer() {
 }
 
 function normaliseHistoricalChartRatingSummary(row, chartEntryId) {
-  const count = Math.max(0, Number(row?.community_rating_count) || 0);
-  const average = count > 0 && Number.isFinite(Number(row?.community_average))
-    ? Number(row.community_average)
+  const countBand = normaliseCommunityRatingCountBand(row?.community_rating_count_band);
+  const average = countBand && Number.isFinite(Number(row?.community_rounded_average))
+    ? Number(row.community_rounded_average)
     : null;
   const personal = row?.personal_rating === null || row?.personal_rating === undefined
     ? null
@@ -631,12 +683,13 @@ function normaliseHistoricalChartRatingSummary(row, chartEntryId) {
   return {
     chartEntryId: Number(chartEntryId),
     communityAverage: average,
-    communityRatingCount: count,
+    communityRatingCountBand: countBand,
     personalRating: Number.isInteger(personal) && personal >= 0 && personal <= 10 ? personal : null
   };
 }
 
 async function loadHistoricalChartRatingSummaries(chartEntryIds, { force = false } = {}) {
+  const sessionSnapshot = capturePrivateSession();
   resetHistoricalChartRatingCacheForViewer();
   const ids = [...new Set((chartEntryIds || []).map(Number).filter(id => Number.isSafeInteger(id) && id > 0))];
   const missing = force ? ids : ids.filter(id => !historicalChartRatingSummaries.has(id));
@@ -646,9 +699,11 @@ async function loadHistoricalChartRatingSummaries(chartEntryIds, { force = false
       p_chart_entry_ids: batch
     });
     if (error) throw error;
+    assertPrivateSessionCurrent(sessionSnapshot);
     const byId = new Map((rows || []).map(row => [Number(row.chart_entry_id), row]));
     batch.forEach(id => historicalChartRatingSummaries.set(id, normaliseHistoricalChartRatingSummary(byId.get(id), id)));
   }
+  assertPrivateSessionCurrent(sessionSnapshot);
   return new Map(ids.map(id => [id, historicalChartRatingSummaries.get(id) || normaliseHistoricalChartRatingSummary(null, id)]));
 }
 
@@ -663,13 +718,14 @@ function classifyHistoricalRatingError(error) {
 }
 
 async function saveHistoricalChartEntryRating(chartEntryId, rating) {
+  const sessionSnapshot = capturePrivateSession();
   const id = Number(chartEntryId);
   const value = rating === null ? null : Number(rating);
   if (!Number.isSafeInteger(id) || id <= 0 || (value !== null && (!Number.isInteger(value) || value < 0 || value > 10))) {
     return { ok: false, code: "invalid", message: "Choose a whole-number rating from 0 to 10." };
   }
   const { data: sessionData, error: sessionError } = await supabaseClient.auth.getSession();
-  if (sessionError || !sessionData?.session?.user || sessionData.session.user.id !== currentUser?.id) {
+  if (sessionError || !sessionData?.session?.user || sessionData.session.user.id !== sessionSnapshot.userId || !isPrivateSessionCurrent(sessionSnapshot)) {
     return { ok: false, code: "authentication", message: "Your session has expired. Please sign in again before rating." };
   }
   const { error } = await supabaseClient.rpc("set_historical_chart_entry_rating", {
@@ -677,6 +733,9 @@ async function saveHistoricalChartEntryRating(chartEntryId, rating) {
     p_rating: value
   });
   if (error) return { ok: false, ...classifyHistoricalRatingError(error) };
+  if (!isPrivateSessionCurrent(sessionSnapshot)) {
+    return { ok: false, code: "authentication", message: "Your account changed before this rating finished saving." };
+  }
   historicalChartRatingSummaries.delete(id);
   try {
     const summaries = await loadHistoricalChartRatingSummaries([id], { force: true });
@@ -724,7 +783,7 @@ async function openHigherLower() {
         document.head.append(style);
       }
       const script = document.createElement("script");
-      script.src = "bom-higher-lower.js?v=1";
+      script.src = "bom-higher-lower.js?v=2";
       script.async = true;
       script.onload = resolve;
       script.onerror = () => reject(new Error("Higher or Lower could not load."));
@@ -774,7 +833,12 @@ async function loadBOMGameAsset(name) {
   if (!gameAssetPromises.has(name)) {
     const load = new Promise((resolve, reject) => {
       const script = document.createElement("script");
-      const version = ["bom-daily-results", "bom-daily-challenge", "bom-game-preview"].includes(name) ? 3 : 1;
+      const version = {
+        "bom-daily-results": 3,
+        "bom-daily-challenge": 4,
+        "bom-game-preview": 4,
+        "bom-quickfire": 2
+      }[name] || 1;
       script.src = `${name}.js?v=${version}`;
       script.async = true;
       script.onload = resolve;
@@ -788,56 +852,71 @@ async function loadBOMGameAsset(name) {
 
 async function openBOMGame(name, uiName, enabled) {
   if (!enabled) return false;
+  const sessionSnapshot = capturePrivateSession();
   showOnlySection("recommendationsSection");
   const root = document.getElementById("recommendationsList");
   if (!root) return false;
   await loadBOMGameAsset(name);
+  assertPrivateSessionCurrent(sessionSnapshot);
   return window[uiName]?.open?.(root) || false;
 }
 
 async function loadDailyChallenge(mode) {
   if (window.BOM_DAILY_CHALLENGE_FEATURE?.enabled !== true) throw new Error("Daily BOM is unavailable.");
+  const sessionSnapshot = capturePrivateSession();
   const challenge = await supabaseClient.rpc("get_bom_daily_challenge", { p_mode: mode });
   if (challenge.error) throw challenge.error;
+  assertPrivateSessionCurrent(sessionSnapshot);
   let attempt = null;
-  if (currentUser) {
+  if (sessionSnapshot.userId) {
     const result = await supabaseClient.rpc("get_my_bom_daily_attempt", { p_mode: mode });
     if (result.error) throw result.error;
+    assertPrivateSessionCurrent(sessionSnapshot);
     attempt = result.data?.[0] || null;
     const challengeDate = challenge.data?.[0]?.challenge_date;
-    if (!attempt && challengeDate) attempt = await startDailyChallenge(mode, challengeDate);
+    if (!attempt && challengeDate) attempt = await startDailyChallenge(mode, challengeDate, sessionSnapshot);
   }
-  return { questions: challenge.data || [], attempt, authenticated: Boolean(currentUser) };
+  assertPrivateSessionCurrent(sessionSnapshot);
+  return { questions: challenge.data || [], attempt, authenticated: Boolean(sessionSnapshot.userId) };
 }
 
 async function submitDailyChallenge(mode, answers) {
   if (!currentUser || window.BOM_DAILY_CHALLENGE_FEATURE?.enabled !== true) throw new Error("Sign in to record a Daily BOM score.");
+  const sessionSnapshot = capturePrivateSession();
   const challengeDate = String(answers?.[0]?.challengeDate || "");
   const payload = (answers || []).map(({ position, guess }) => ({ position, guess }));
+  assertPrivateSessionCurrent(sessionSnapshot);
   const { data, error } = await supabaseClient.rpc("submit_bom_daily_attempt", { p_mode: mode, p_challenge_date: challengeDate, p_answers: payload });
   if (error) throw error;
+  assertPrivateSessionCurrent(sessionSnapshot);
   return data?.[0] || null;
 }
 
-async function startDailyChallenge(mode, challengeDate) {
-  if (!currentUser) return null;
+async function startDailyChallenge(mode, challengeDate, sessionSnapshot = capturePrivateSession()) {
+  if (!sessionSnapshot.userId) return null;
+  assertPrivateSessionCurrent(sessionSnapshot);
   const { data, error } = await supabaseClient.rpc("start_bom_daily_attempt", { p_mode: mode, p_challenge_date: challengeDate });
   if (error) throw error;
+  assertPrivateSessionCurrent(sessionSnapshot);
   return data?.[0] || null;
 }
 
 async function loadGamePreviewPool(mode, seed) {
-  if (!currentUser) throw new Error("Sign in with an administrator account.");
+  if (!currentUser || !isAdmin) throw new Error("Sign in with an administrator account.");
+  const sessionSnapshot = capturePrivateSession();
   const { data, error } = await supabaseClient.rpc("get_bom_admin_game_preview_pool", { p_mode: mode, p_seed: seed });
   if (error) throw error;
+  assertPrivateSessionCurrent(sessionSnapshot);
   return data || [];
 }
 
 async function openGamePreview() {
+  const sessionSnapshot = capturePrivateSession();
   showOnlySection("recommendationsSection");
   const root = document.getElementById("recommendationsList");
   if (!root) return false;
   await loadBOMGameAsset("bom-game-preview");
+  assertPrivateSessionCurrent(sessionSnapshot);
   return window.BOMGamePreviewUI?.open?.(root) || false;
 }
 
@@ -849,6 +928,7 @@ function isBondFeatureEnabled() {
 
 async function openBondSpecial() {
   if (!isBondFeatureEnabled() || !currentUser) return false;
+  const sessionSnapshot = capturePrivateSession();
   if (window.BOMBondUI?.open) return window.BOMBondUI.open();
   if (!bondFeatureAssetPromise) {
     bondFeatureAssetPromise = new Promise((resolve, reject) => {
@@ -860,7 +940,7 @@ async function openBondSpecial() {
         document.head.append(style);
       }
       const script = document.createElement("script");
-      script.src = "bom-bond.js?v=2";
+      script.src = "bom-bond.js?v=3";
       script.async = true;
       script.onload = resolve;
       script.onerror = () => reject(new Error("The 007 experience could not load."));
@@ -871,26 +951,29 @@ async function openBondSpecial() {
     });
   }
   await bondFeatureAssetPromise;
+  assertPrivateSessionCurrent(sessionSnapshot);
   return window.BOMBondUI?.open?.() || false;
 }
 
 async function loadBondMusicData(manifest) {
   if (!isBondFeatureEnabled() || !currentUser) throw new Error("The 007 feature is unavailable.");
+  const sessionSnapshot = capturePrivateSession();
   const entries = [...(manifest?.films || []), ...(manifest?.bonusTracks || [])];
   const trackIds = [...new Set(entries.map(entry => Number(entry.catalogueTrackId)).filter(Number.isSafeInteger))];
   if (!trackIds.length) return { tracks: [], launch: window.BOM_BOND_FEATURE };
   const canonicalIds = [...new Set(entries.map(entry => String(entry.canonicalRecordingId || "")).filter(Boolean))];
   const [songsResult, personalByCanonical, personalBySong, communityResult] = await Promise.all([
     supabaseClient.from("songs").select("id,title,artist,album_id,canonical_song_id,spotify_track_id,is_deleted").in("id", trackIds).eq("is_deleted", false),
-    canonicalIds.length ? supabaseClient.from("song_ratings").select("song_id,canonical_song_id,rating").eq("user_id", currentUser.id).in("canonical_song_id", canonicalIds) : Promise.resolve({ data: [], error: null }),
-    supabaseClient.from("song_ratings").select("song_id,canonical_song_id,rating").eq("user_id", currentUser.id).in("song_id", trackIds),
-    supabaseClient.from("song_rating_charts").select("item_id,average_rating,rating_count").in("item_id", trackIds)
+    canonicalIds.length ? supabaseClient.from("song_ratings").select("song_id,canonical_song_id,rating").eq("user_id", sessionSnapshot.userId).in("canonical_song_id", canonicalIds) : Promise.resolve({ data: [], error: null }),
+    supabaseClient.from("song_ratings").select("song_id,canonical_song_id,rating").eq("user_id", sessionSnapshot.userId).in("song_id", trackIds),
+    supabaseClient.from("song_rating_charts").select("item_id,rounded_average,rating_count_band").in("item_id", trackIds)
   ]);
   for (const result of [songsResult, personalByCanonical, personalBySong]) if (result.error) throw result.error;
+  assertPrivateSessionCurrent(sessionSnapshot);
   const songs = songsResult.data || [];
   allSongs = mergeRowsById(allSongs, songs);
   const personal = [...(personalByCanonical.data || []), ...(personalBySong.data || [])];
-  allSongRatings = mergeRatingRows(allSongRatings, personal.map(row => ({ ...row, user_id: currentUser.id })), row => `${row.user_id}:${row.canonical_song_id || `song:${row.song_id}`}`);
+  allSongRatings = mergeRatingRows(allSongRatings, personal.map(row => ({ ...row, user_id: sessionSnapshot.userId })), row => `${row.user_id}:${row.canonical_song_id || `song:${row.song_id}`}`);
   const community = communityResult.error ? [] : (communityResult.data || []);
   return {
     tracks: trackIds.map(id => {
@@ -898,7 +981,7 @@ async function loadBondMusicData(manifest) {
       const canonicalId = getCanonicalSongId(song);
       const mine = personal.find(row => canonicalId ? row.canonical_song_id === canonicalId : Number(row.song_id) === id);
       const aggregate = community.find(row => Number(row.item_id) === id);
-      return { catalogueTrackId: id, available: Boolean(song), personalRating: mine?.rating ?? null, communityAverage: aggregate?.average_rating ?? null, communityRatingCount: Number(aggregate?.rating_count || 0) };
+      return { catalogueTrackId: id, available: Boolean(song), personalRating: mine?.rating ?? null, communityAverage: aggregate?.rounded_average ?? null, communityRatingCountBand: normaliseCommunityRatingCountBand(aggregate?.rating_count_band) };
     }),
     launch: window.BOM_BOND_FEATURE
   };
@@ -906,9 +989,11 @@ async function loadBondMusicData(manifest) {
 
 async function saveBondTrackRating(catalogueTrackId, rating) {
   if (!isBondFeatureEnabled() || !currentUser) return { ok: false, message: "Sign in to rate this track." };
+  const sessionSnapshot = capturePrivateSession();
   const id = Number(catalogueTrackId), value = Number(rating);
   if (!Number.isSafeInteger(id) || !Number.isInteger(value) || value < 0 || value > 10) return { ok: false, message: "Choose a whole-number rating from 0 to 10." };
   await saveTrackRating(id, value);
+  assertPrivateSessionCurrent(sessionSnapshot);
   const song = allSongs.find(row => Number(row.id) === id);
   const saved = getCanonicalSongId(song) ? getYourCanonicalRecordingRating(getCanonicalSongId(song)) : getYourSongRating(id);
   return { ok: Number(saved) === value, rating: saved, message: Number(saved) === value ? `Saved ${value} / 10.` : "Your rating could not be saved." };
@@ -922,6 +1007,7 @@ function isChristmasFeatureEnabled(now = new Date()) {
 
 async function openChristmasSpecial() {
   if (!isChristmasFeatureEnabled() || !currentUser) return false;
+  const sessionSnapshot = capturePrivateSession();
   if (window.BOMChristmasUI?.open) return window.BOMChristmasUI.open();
   if (!christmasFeatureAssetPromise) {
     christmasFeatureAssetPromise = new Promise((resolve, reject) => {
@@ -933,7 +1019,7 @@ async function openChristmasSpecial() {
         document.head.append(style);
       }
       const script = document.createElement("script");
-      script.src = "bom-christmas.js?v=4";
+      script.src = "bom-christmas.js?v=5";
       script.async = true;
       script.onload = resolve;
       script.onerror = () => reject(new Error("The Christmas Special could not load."));
@@ -944,11 +1030,13 @@ async function openChristmasSpecial() {
     });
   }
   await christmasFeatureAssetPromise;
+  assertPrivateSessionCurrent(sessionSnapshot);
   return window.BOMChristmasUI?.open?.() || false;
 }
 
 async function loadChristmasMusicData(manifest) {
-  if (!isChristmasFeatureEnabled() || !currentUser) throw new Error("The Christmas Special is unavailable.");
+  if (!isChristmasFeatureEnabled()) throw new Error("The Christmas Special is unavailable.");
+  const sessionSnapshot = capturePrivateSession();
   const entries = manifest?.tracks || [];
   const recordingIds = [...new Set(entries.map(entry => String(entry.musicbrainzRecordingId || "").toLowerCase()).filter(Boolean))];
   if (!recordingIds.length) return { tracks: [] };
@@ -958,37 +1046,42 @@ async function loadChristmasMusicData(manifest) {
   if (canonicalResult.error) throw canonicalResult.error;
   const canonicals = canonicalResult.data || [];
   const canonicalIds = canonicals.map(row => row.id);
-  const ratingsResult = canonicalIds.length
-    ? await supabaseClient.from("song_ratings").select("user_id,canonical_song_id,rating").in("canonical_song_id", canonicalIds)
+  assertPrivateSessionCurrent(sessionSnapshot);
+  const ratingsResult = canonicalIds.length && sessionSnapshot.userId
+    ? await supabaseClient.from("song_ratings").select("user_id,canonical_song_id,rating").eq("user_id", sessionSnapshot.userId).in("canonical_song_id", canonicalIds)
     : { data: [], error: null };
   if (ratingsResult.error) throw ratingsResult.error;
-  const ratings = ratingsResult.data || [];
-  const personal = ratings.filter(row => row.user_id === currentUser.id);
-  allSongRatings = mergeRatingRows(allSongRatings, ratings, row => `${row.user_id}:${row.canonical_song_id}`);
+  const personal = ratingsResult.data || [];
+  await loadCommunityRatingContext({ songRatingKeys: canonicalIds.map(id => `canonical:${id}`) });
+  assertPrivateSessionCurrent(sessionSnapshot);
+  allSongRatings = mergeRatingRows(allSongRatings, personal, row => `${row.user_id}:${row.canonical_song_id}`);
   const canonicalByRecording = new Map(canonicals.map(row => [String(row.musicbrainz_recording_id || "").toLowerCase(), row]));
   return { tracks: entries.map(entry => {
     const recordingId = String(entry.musicbrainzRecordingId || "").toLowerCase();
     const canonical = canonicalByRecording.get(recordingId);
-    const canonicalRatings = canonical ? ratings.filter(row => row.canonical_song_id === canonical.id) : [];
     const mine = canonical ? personal.find(row => row.canonical_song_id === canonical.id) : null;
-    const total = canonicalRatings.reduce((sum, row) => sum + Number(row.rating || 0), 0);
+    const community = canonical
+      ? communitySongRatingSummariesByKey.get(`canonical:${canonical.id}`)
+      : null;
     return {
       musicbrainzRecordingId: recordingId,
       canonicalRecordingId: canonical?.id || "",
       available: Boolean(canonical),
       spotifyId: canonical?.preferred_spotify_track_id || entry.spotifyId || "",
       personalRating: mine?.rating ?? null,
-      communityAverage: canonicalRatings.length ? total / canonicalRatings.length : null,
-      communityRatingCount: canonicalRatings.length
+      communityAverage: community?.avg ?? null,
+      communityRatingCountBand: community?.band || ""
     };
   }) };
 }
 
 async function saveChristmasTrackRating(canonicalRecordingId, rating) {
   if (!isChristmasFeatureEnabled() || !currentUser) return { ok: false, message: "Sign in to rate this track." };
+  const sessionSnapshot = capturePrivateSession();
   const id = String(canonicalRecordingId || "").toLowerCase(), value = Number(rating);
   if (!/^[0-9a-f-]{36}$/.test(id) || !Number.isInteger(value) || value < 0 || value > 10) return { ok: false, message: "Choose a whole-number rating from 0 to 10." };
   await saveCanonicalRecordingRating(id, value);
+  assertPrivateSessionCurrent(sessionSnapshot);
   const saved = getYourCanonicalRecordingRating(id);
   return { ok: Number(saved) === value, rating: saved, message: Number(saved) === value ? `Saved ${value} / 10.` : "Your rating could not be saved." };
 }
@@ -1021,6 +1114,7 @@ function loadChristmasNumberOneAssets() {
 
 async function loadChristmasNumberOneAdminPreview(year, scenario = "leader") {
   if (!currentUser || !isAdmin) throw new Error("Christmas Number 1 preview requires an administrator account.");
+  const sessionSnapshot = capturePrivateSession();
   const previewYear = Number(year) || Number(new Intl.DateTimeFormat("en-GB", { year: "numeric", timeZone: "Europe/London" }).format(new Date()));
   const previewResults = scenario !== "official";
   const [{ data: state, error: stateError }, { data: results, error: resultsError }] = await Promise.all([
@@ -1033,55 +1127,71 @@ async function loadChristmasNumberOneAdminPreview(year, scenario = "leader") {
   ]);
   if (stateError) throw stateError;
   if (resultsError) throw resultsError;
+  assertPrivateSessionCurrent(sessionSnapshot);
   return { state, results };
 }
 
 async function saveChristmasNumberOneAdminPreviewVote(year, canonicalRecordingId) {
   if (!currentUser || !isAdmin) throw new Error("Christmas Number 1 preview requires an administrator account.");
+  const sessionSnapshot = capturePrivateSession();
+  assertPrivateSessionCurrent(sessionSnapshot);
   const { data, error } = await supabaseClient.rpc("cast_bom_admin_christmas_number_one_preview_vote", {
     p_year: Number(year), p_canonical_recording_id: canonicalRecordingId
   });
   if (error) throw error;
+  assertPrivateSessionCurrent(sessionSnapshot);
   return data;
 }
 
 async function resolveChristmasNumberOneAdminPreviewTie(year, canonicalRecordingId, note) {
   if (!currentUser || !isAdmin) throw new Error("Christmas Number 1 preview requires an administrator account.");
+  const sessionSnapshot = capturePrivateSession();
+  assertPrivateSessionCurrent(sessionSnapshot);
   const { data, error } = await supabaseClient.rpc("resolve_bom_admin_christmas_number_one_preview_tie", {
     p_year: Number(year),
     p_winner_canonical_recording_id: canonicalRecordingId,
     p_note: String(note || "")
   });
   if (error) throw error;
+  assertPrivateSessionCurrent(sessionSnapshot);
   return data;
 }
 
 async function loadChristmasNumberOnePublicState(year) {
   if (window.BOM_CHRISTMAS_NUMBER_ONE_FEATURE?.enabled !== true) throw new Error("Christmas Number 1 is not enabled.");
+  const sessionSnapshot = capturePrivateSession();
   const { data, error } = await supabaseClient.rpc("get_bom_christmas_number_one_state", { p_year: Number(year) || null });
   if (error) throw error;
+  assertPrivateSessionCurrent(sessionSnapshot);
   return data;
 }
 
 async function saveChristmasNumberOneVote(year, canonicalRecordingId) {
   if (window.BOM_CHRISTMAS_NUMBER_ONE_FEATURE?.enabled !== true || !currentUser) throw new Error("Christmas Number 1 voting is unavailable.");
+  const sessionSnapshot = capturePrivateSession();
+  assertPrivateSessionCurrent(sessionSnapshot);
   const { data, error } = await supabaseClient.rpc("cast_bom_christmas_number_one_vote", {
     p_year: Number(year), p_canonical_recording_id: canonicalRecordingId
   });
   if (error) throw error;
+  assertPrivateSessionCurrent(sessionSnapshot);
   return data;
 }
 
 async function loadChristmasNumberOneArchive() {
   if (window.BOM_CHRISTMAS_NUMBER_ONE_FEATURE?.enabled !== true) throw new Error("Christmas Number 1 is not enabled.");
+  const sessionSnapshot = capturePrivateSession();
   const { data, error } = await supabaseClient.rpc("get_bom_christmas_number_one_archive");
   if (error) throw error;
+  assertPrivateSessionCurrent(sessionSnapshot);
   return data || [];
 }
 
 globalThis.mountChristmasNumberOneAdminPreview = async () => {
   if (!christmasNumberOneAdminPreview || !currentUser || !isAdmin) return false;
+  const sessionSnapshot = capturePrivateSession();
   await loadChristmasNumberOneAssets();
+  assertPrivateSessionCurrent(sessionSnapshot);
   return window.BOMChristmasNumberOneUI?.mountAdmin?.(christmasNumberOneAdminPreview) || false;
 };
 
@@ -1093,19 +1203,23 @@ async function syncChristmasNumberOnePublicEntry() {
     return false;
   }
   if (christmasNumberOnePublicSync) return christmasNumberOnePublicSync;
-  christmasNumberOnePublicSync = (async () => {
+  const sessionSnapshot = capturePrivateSession();
+  const sync = (async () => {
     try {
       const state = await loadChristmasNumberOnePublicState();
+      assertPrivateSessionCurrent(sessionSnapshot);
       if (state?.phase === "disabled" || state?.votingApproved !== true) { existing?.remove(); return false; }
       await loadChristmasNumberOneAssets();
+      assertPrivateSessionCurrent(sessionSnapshot);
       return window.BOMChristmasNumberOneUI?.installPublicEntry?.(state) || false;
     } catch {
-      existing?.remove();
+      if (isPrivateSessionCurrent(sessionSnapshot)) existing?.remove();
       return false;
     }
   })();
-  try { return await christmasNumberOnePublicSync; }
-  finally { christmasNumberOnePublicSync = null; }
+  christmasNumberOnePublicSync = sync;
+  try { return await sync; }
+  finally { if (christmasNumberOnePublicSync === sync) christmasNumberOnePublicSync = null; }
 }
 
 function openUKNumberOnesCollection({ fromHistory = false } = {}) {
@@ -1255,6 +1369,7 @@ window.BOMPresentationBridge = Object.freeze({
   loadHistoricalChartRatingSummaries,
   saveHistoricalChartEntryRating,
   loadHistoricalDiscovery: async () => {
+    const sessionSnapshot = capturePrivateSession();
     const historicalCoversPromise = loadHistoricalCoverAllowlist();
     const rows = [];
     for (let offset = 0; ; offset += 1000) {
@@ -1315,31 +1430,41 @@ window.BOMPresentationBridge = Object.freeze({
     const resolvedRows = matchingRows.map((row) => ({ row, song: resolveHistoricalSong(row) }));
     const resolvedSongIds = [...new Set(resolvedRows.map(({ song }) => Number(song?.id)).filter((id) => Number.isSafeInteger(id) && id > 0))];
     const resolvedCanonicalIds = [...new Set(resolvedRows.map(({ song, row }) => String(song?.canonical_song_id || row.canonical_song_id || "").trim()).filter(Boolean))];
-    const [occurrenceRatingResult, canonicalRatingResult] = await Promise.all([
-      resolvedSongIds.length
-        ? supabaseClient.from("song_ratings").select("user_id,song_id,canonical_song_id,rating").in("song_id", resolvedSongIds)
-        : Promise.resolve({ data: [] }),
-      resolvedCanonicalIds.length
-        ? supabaseClient.from("song_ratings").select("user_id,song_id,canonical_song_id,rating").in("canonical_song_id", resolvedCanonicalIds)
-        : Promise.resolve({ data: [] })
+    const [occurrenceRatings, canonicalRatings] = await Promise.all([
+      fetchOwnerRowsInChunks(
+        "song_ratings",
+        "song_id",
+        resolvedSongIds,
+        "user_id,song_id,canonical_song_id,rating",
+        sessionSnapshot.userId,
+        sessionSnapshot
+      ),
+      fetchOwnerRowsInChunks(
+        "song_ratings",
+        "canonical_song_id",
+        resolvedCanonicalIds,
+        "user_id,song_id,canonical_song_id,rating",
+        sessionSnapshot.userId,
+        sessionSnapshot
+      ),
+      loadCommunityRatingContext({
+        songs: resolvedRows.map(({ song }) => song).filter(Boolean),
+        songRatingKeys: resolvedCanonicalIds.map((id) => `canonical:${id}`)
+      })
     ]);
-    const occurrenceRatings = occurrenceRatingResult.error ? [] : occurrenceRatingResult.data || [];
-    const canonicalRatings = canonicalRatingResult.error ? [] : canonicalRatingResult.data || [];
-    const historicalCanonicalRatings = mergeRatingRows(
+    assertPrivateSessionCurrent(sessionSnapshot);
+    const historicalOwnerRatings = mergeRatingRows(
       [],
       [...occurrenceRatings, ...canonicalRatings],
       (rating) => `${rating.user_id}:${rating.canonical_song_id || `song:${rating.song_id}`}`
     );
     allSongRatings = mergeRatingRows(
       allSongRatings,
-      historicalCanonicalRatings,
+      historicalOwnerRatings,
       (rating) => `${rating.user_id}:${rating.canonical_song_id || `song:${rating.song_id}`}`
     );
-    const personalCanonicalRatings = currentUser
-      ? historicalCanonicalRatings.filter((rating) => rating.user_id === currentUser.id)
-      : [];
-    const ratingBySongId = new Map(personalCanonicalRatings.map((rating) => [Number(rating.song_id), Number(rating.rating)]));
-    const ratingByCanonicalId = new Map(personalCanonicalRatings.map((rating) => [String(rating.canonical_song_id || "").trim(), Number(rating.rating)]));
+    const ratingBySongId = new Map(historicalOwnerRatings.map((rating) => [Number(rating.song_id), Number(rating.rating)]));
+    const ratingByCanonicalId = new Map(historicalOwnerRatings.map((rating) => [String(rating.canonical_song_id || "").trim(), Number(rating.rating)]));
     return {
       albums: allAlbums.filter((album) => !album.is_deleted).map((album) => ({
         id: album.id, title: album.title, artist: album.artist,
@@ -1347,8 +1472,8 @@ window.BOMPresentationBridge = Object.freeze({
         originalReleaseDate: album.original_release_date || "",
         releaseDate: album.release_date || "",
         releaseGroupId: album.musicbrainz_release_group_id || "",
-        rating: album.discover_average_rating ?? null,
-        ratingCount: Number(album.discover_rating_count || 0)
+        rating: album.discover_rounded_average ?? null,
+        ratingCountBand: normaliseCommunityRatingCountBand(album.discover_rating_count_band)
       })),
       numberOnes: resolvedRows.map(({ row, song }) => {
         const canonicalId = String(song?.canonical_song_id || row.canonical_song_id || "").trim();
@@ -1358,7 +1483,7 @@ window.BOMPresentationBridge = Object.freeze({
           resolvedSongId: song?.id || null,
           artworkUrl: artworkForSong(song) || historicalCovers.get(Number(row.id)) || "",
           communityAverage: community?.avg ?? null,
-          communityRatingCount: Number(community?.count || 0),
+          communityRatingCountBand: community?.band || "",
           personalRating: ratingByCanonicalId.get(canonicalId) ?? ratingBySongId.get(Number(song?.id)) ?? null,
           provisionalRatingSummary: provisionalSummaries.get(Number(row.id)) || null
         };
@@ -1718,6 +1843,7 @@ function isValidHandle(handle) {
 
 async function updateCurrentUserHandle() {
   if (!currentUser) return;
+  const sessionSnapshot = capturePrivateSession();
 
   const rawHandle = prompt("Choose your handle:", currentProfile?.handle || "");
   if (rawHandle === null) return;
@@ -1730,12 +1856,14 @@ async function updateCurrentUserHandle() {
   }
 
   const { data: existing } = await supabaseClient
-    .from("profiles")
+    .from("public_member_profiles")
     .select("id")
     .eq("handle", newHandle)
     .maybeSingle();
 
-  if (existing && existing.id !== currentUser.id) {
+  if (!isPrivateSessionCurrent(sessionSnapshot)) return;
+
+  if (existing && existing.id !== sessionSnapshot.userId) {
     setMessage(globalSearchMessage, "That handle is already taken.");
     return;
   }
@@ -1743,7 +1871,7 @@ async function updateCurrentUserHandle() {
   const { data, error } = await supabaseClient
     .from("profiles")
     .update({ handle: newHandle })
-    .eq("id", currentUser.id)
+    .eq("id", sessionSnapshot.userId)
     .select("*")
     .single();
 
@@ -1751,6 +1879,8 @@ async function updateCurrentUserHandle() {
     setMessage(globalSearchMessage, error.message);
     return;
   }
+
+  if (!isPrivateSessionCurrent(sessionSnapshot)) return;
 
   currentProfile = data;
   updateSessionUI();
@@ -1761,8 +1891,8 @@ async function updateCurrentUserHandle() {
 
 
 function getFallbackHandle() {
-
- return cleanHandle(currentUser?.email || "bom_user");
+  const stableId = String(currentUser?.id || "").replace(/[^a-f0-9]/gi, "").slice(0, 16).toLowerCase();
+  return `bom_${stableId || "member"}`;
 
 }
 
@@ -1835,43 +1965,34 @@ async function loadChartSongContext(songRows) {
     .filter((id) => Number.isSafeInteger(id) && id > 0))];
   const knownAlbumIds = new Set(allAlbums.map((album) => Number(album.id)));
   const missingAlbumIds = albumIds.filter((id) => !knownAlbumIds.has(id));
-  const [albums, canonicalRatings, occurrenceRatings] = await Promise.all([
+  const [albums] = await Promise.all([
     fetchRowsInChunks(
       "albums",
       "id",
       missingAlbumIds,
       "id,title,artist,external_source,external_id,cover_art_url,release_date,original_release_date,custom_cover,is_deleted"
-    ),
-    fetchRowsInChunks(
-      "song_ratings",
-      "canonical_song_id",
-      canonicalIds,
-      "id,user_id,song_id,canonical_song_id,rating"
-    ),
-    fetchRowsInChunks(
-      "song_ratings",
-      "song_id",
-      chartSongs.map((song) => Number(song.id)),
-      "id,user_id,song_id,canonical_song_id,rating"
     )
   ]);
 
   allAlbums = mergeRowsById(allAlbums, albums.filter((album) => !album.is_deleted));
   allSongs = mergeRowsById(allSongs, chartSongs);
-  const canonicalIdSet = new Set(canonicalIds.map(String));
-  const occurrenceIdSet = new Set(chartSongs.map((song) => Number(song.id)));
-  const hydratedRatings = mergeRowsById([], [...canonicalRatings, ...occurrenceRatings]);
-  const ratingId = (rating) => {
-    const id = Number(rating?.id);
-    return Number.isSafeInteger(id) && id > 0 ? id : Number.MAX_SAFE_INTEGER;
-  };
-  allSongRatings = [
-    ...allSongRatings.filter((rating) => (
-      !canonicalIdSet.has(String(rating.canonical_song_id || ""))
-      && !occurrenceIdSet.has(Number(rating.song_id))
-    )),
-    ...hydratedRatings
-  ].sort((left, right) => ratingId(left) - ratingId(right));
+  mergeCommunitySongRatingSummaries((songRows || []).map((row) => {
+    const song = chartSongs.find((candidate) => Number(candidate.id) === Number(row.item_id));
+    return {
+      rating_key: getCommunitySongRatingKey(song || { id: row.item_id }),
+      canonical_song_id: getCanonicalSongId(song) || null,
+      song_id: song?.id || row.item_id,
+      rounded_average: row.rounded_average,
+      rating_count_band: row.rating_count_band
+    };
+  }));
+}
+
+function rankCommunityChartRows(rows) {
+  return [...(rows || [])].sort((left, right) =>
+    Number(right.rounded_average) - Number(left.rounded_average) ||
+    getCommunityRatingBandRank(right.rating_count_band) - getCommunityRatingBandRank(left.rating_count_band)
+  );
 }
 
 async function loadCharts() {
@@ -1888,15 +2009,13 @@ async function loadCharts() {
   const [albumResult, songResult] = await Promise.all([
     supabaseClient
       .from("album_rating_charts")
-      .select("item_id,item_type,title,artist,cover_art_url,average_rating,rating_count")
-      .order("average_rating", { ascending: false })
-      .order("rating_count", { ascending: false })
+      .select("item_id,item_type,title,artist,cover_art_url,rounded_average,rating_count_band")
+      .order("rounded_average", { ascending: false })
       .limit(20),
     supabaseClient
       .from("song_rating_charts")
-      .select("item_id,item_type,title,artist,album_id,average_rating,rating_count")
-      .order("average_rating", { ascending: false })
-      .order("rating_count", { ascending: false })
+      .select("item_id,item_type,title,artist,album_id,rounded_average,rating_count_band")
+      .order("rounded_average", { ascending: false })
       .limit(20)
   ]);
   const { data: albums, error: albumError } = albumResult;
@@ -1920,26 +2039,29 @@ async function loadCharts() {
     return;
   }
 
+  const rankedAlbums = rankCommunityChartRows(albums);
+  const rankedSongs = rankCommunityChartRows(songs);
+
   if (isStageOnePresentation() && window.BOMChartsUI) {
     try {
-      await loadChartSongContext(songs || []);
+      await loadChartSongContext(rankedSongs);
     } catch (error) {
       console.error("Chart context load failed", getBoundedCatalogueDiagnostic(error));
       chartRoot.innerHTML = window.BOMChartsUI.renderError();
       return;
     }
-    chartRoot.innerHTML = window.BOMChartsUI.render(buildStageOneChartsModel(albums || [], songs || []));
+    chartRoot.innerHTML = window.BOMChartsUI.render(buildStageOneChartsModel(rankedAlbums, rankedSongs));
     return;
   }
 
   globalAlbumCharts.innerHTML = `
     <h3>🔥 Top 10 Albums</h3>
-    ${renderChartRows(albums || [])}
+    ${renderChartRows(rankedAlbums)}
   `;
 
   ageAlbumCharts.innerHTML = `
     <h3>🎵 Top 10 Songs</h3>
-    ${renderChartRows(songs || [])}
+    ${renderChartRows(rankedSongs)}
   `;
 
   fixChartSectionHeadings();
@@ -1954,10 +2076,10 @@ function buildStageOneChartsModel(albumRows, songRows) {
       artist: row.artist || album?.artist || "Unknown artist",
       year: String(album?.original_release_date || album?.release_date || "").match(/\b\d{4}\b/)?.[0] || "",
       artworkUrl: row.cover_art_url || row.cover_url || row.image_url || (album ? getAlbumArtworkUrl(album) : ""),
-      averageRating: row.average_rating,
-      ratingCount: row.rating_count
+      averageRating: row.rounded_average,
+      ratingCountBand: normaliseCommunityRatingCountBand(row.rating_count_band)
     };
-  });
+  }).sort((a, b) => b.averageRating - a.averageRating || getCommunityRatingBandRank(b.ratingCountBand) - getCommunityRatingBandRank(a.ratingCountBand));
   const rowsByIdentity = new Map();
   (songRows || []).forEach((row) => {
     const song = allSongs.find((item) => Number(item.id) === Number(row.item_id)) || {
@@ -1973,7 +2095,6 @@ function buildStageOneChartsModel(albumRows, songRows) {
     const occurrences = allSongs.filter(item => getSongRatingIdentity(item) === getSongRatingIdentity(song));
     song = getPreferredSongOccurrence(occurrences) || song;
     const album = allAlbums.find((item) => Number(item.id) === Number(song.album_id));
-    const sharedRating = getSongAverage(song.id);
     return {
       id: song.id,
       title: song.title || row.title || "Untitled track",
@@ -1981,10 +2102,10 @@ function buildStageOneChartsModel(albumRows, songRows) {
       albumTitle: album?.title || "",
       year: String(album?.original_release_date || album?.release_date || "").match(/\b\d{4}\b/)?.[0] || "",
       artworkUrl: album ? getAlbumArtworkUrl(album) : "",
-      averageRating: sharedRating?.avg ?? row.average_rating,
-      ratingCount: sharedRating?.count ?? row.rating_count
+      averageRating: row.rounded_average,
+      ratingCountBand: normaliseCommunityRatingCountBand(row.rating_count_band)
     };
-  }).sort((a, b) => b.averageRating - a.averageRating || b.ratingCount - a.ratingCount);
+  }).sort((a, b) => b.averageRating - a.averageRating || getCommunityRatingBandRank(b.ratingCountBand) - getCommunityRatingBandRank(a.ratingCountBand));
   return { albums, tracks };
 }
 
@@ -1997,7 +2118,7 @@ function renderAlbumCharts(albums) {
           <div class="chart-rank">#${i + 1}</div>
           <div class="chart-title">${a.title}</div>
           <div class="chart-artist">${a.artist}</div>
-          <div class="chart-rating">⭐ ${a.average_rating}</div>
+          <div class="chart-rating">⭐ ${Number(a.rounded_average).toFixed(1)} · ${escapeHtml(formatCommunityRatingBand(a.rating_count_band))}</div>
         </div>
       `).join("")}
     </div>
@@ -2013,7 +2134,7 @@ function renderSongCharts(songs) {
           <div class="chart-rank">#${i + 1}</div>
           <div class="chart-title">${s.title}</div>
           <div class="chart-artist">${s.artist}</div>
-          <div class="chart-rating">⭐ ${s.average_rating}</div>
+          <div class="chart-rating">⭐ ${Number(s.rounded_average).toFixed(1)} · ${escapeHtml(formatCommunityRatingBand(s.rating_count_band))}</div>
         </div>
       `).join("")}
     </div>
@@ -2071,7 +2192,7 @@ function renderChartRows(rows) {
       </div>
 
       <div class="chart-meta">
-        ⭐ ${Number(row.average_rating).toFixed(1)}
+        ⭐ ${Number(row.rounded_average).toFixed(1)} · ${escapeHtml(formatCommunityRatingBand(row.rating_count_band))}
       </div>
 
     </div>
@@ -2086,13 +2207,16 @@ async function getChartPosition(itemType, itemId) {
 
   const { data, error } = await supabaseClient
     .from(viewName)
-    .select("item_id, average_rating, rating_count")
-    .order("average_rating", { ascending: false })
-    .order("rating_count", { ascending: false });
+    .select("item_id, rounded_average, rating_count_band")
+    .order("rounded_average", { ascending: false });
 
   if (error || !data) return null;
 
-  const index = data.findIndex((row) => Number(row.item_id) === Number(itemId));
+  const ranked = [...data].sort((left, right) =>
+    Number(right.rounded_average) - Number(left.rounded_average) ||
+    getCommunityRatingBandRank(right.rating_count_band) - getCommunityRatingBandRank(left.rating_count_band)
+  );
+  const index = ranked.findIndex((row) => Number(row.item_id) === Number(itemId));
 
   return index >= 0 ? index + 1 : null;
 }
@@ -2103,7 +2227,9 @@ async function ensureUserProfile() {
     return null;
   }
 
-  const meta = currentUser.user_metadata || {};
+  const sessionSnapshot = capturePrivateSession();
+  const sessionUser = currentUser;
+  const meta = sessionUser.user_metadata || {};
   const fallbackHandle = getFallbackHandle();
 
   const metadataHandle = cleanHandle(meta.handle || "");
@@ -2113,9 +2239,11 @@ async function ensureUserProfile() {
   try {
     const { data: existing, error: selectError } = await supabaseClient
       .from("profiles")
-      .select("id, handle, member_number, created_at, is_admin, birth_year, is_founding_member")
-      .eq("id", currentUser.id)
+      .select("id, handle, member_number, created_at, is_admin, birth_year, is_founding_member, public_top_albums_enabled")
+      .eq("id", sessionSnapshot.userId)
       .maybeSingle();
+
+    assertPrivateSessionCurrent(sessionSnapshot);
 
     if (selectError && selectError.code !== "PGRST116") {
       console.error("Profile lookup failed", selectError);
@@ -2129,9 +2257,11 @@ async function ensureUserProfile() {
       .update({
         birth_year: metadataBirthYear
       })
-      .eq("id", currentUser.id)
-      .select("id, handle, member_number, created_at, is_admin, birth_year, is_founding_member")
+      .eq("id", sessionSnapshot.userId)
+      .select("id, handle, member_number, created_at, is_admin, birth_year, is_founding_member, public_top_albums_enabled")
       .single();
+
+    assertPrivateSessionCurrent(sessionSnapshot);
 
     if (updateError) {
       console.error("Birth year update failed", updateError);
@@ -2152,15 +2282,17 @@ async function ensureUserProfile() {
     const firstAttempt = await supabaseClient
       .from("profiles")
       .insert({
-        id: currentUser.id,
+        id: sessionSnapshot.userId,
         handle: preferredHandle,
         birth_year: metadataBirthYear
       })
-      .select("id, handle, member_number, created_at, is_admin, birth_year, is_founding_member")
+      .select("id, handle, member_number, created_at, is_admin, birth_year, is_founding_member, public_top_albums_enabled")
       .single();
 
+    assertPrivateSessionCurrent(sessionSnapshot);
+
     if (firstAttempt.error) {
-      const suffix = String(currentUser.id || "")
+      const suffix = String(sessionSnapshot.userId || "")
         .replace(/-/g, "")
         .slice(0, 5);
 
@@ -2169,12 +2301,14 @@ async function ensureUserProfile() {
       const secondAttempt = await supabaseClient
         .from("profiles")
         .insert({
-          id: currentUser.id,
+          id: sessionSnapshot.userId,
           handle: backupHandle,
           birth_year: metadataBirthYear
         })
-        .select("id, handle, member_number, created_at, is_admin, birth_year, is_founding_member")
+        .select("id, handle, member_number, created_at, is_admin, birth_year, is_founding_member, public_top_albums_enabled")
         .single();
+
+      assertPrivateSessionCurrent(sessionSnapshot);
 
       if (!secondAttempt.error) {
         insertedProfile = secondAttempt.data;
@@ -2188,11 +2322,79 @@ async function ensureUserProfile() {
     currentProfile = insertedProfile;
     return currentProfile;
   } catch (err) {
+    if (isStalePrivateSessionError(err)) return null;
     console.error("ensureUserProfile failed", err);
-    currentProfile = null;
+    if (isPrivateSessionCurrent(sessionSnapshot)) currentProfile = null;
     return null;
   }
 }
+
+function syncPublicTopAlbumsSharingControls(message = "") {
+  const toggle = document.getElementById("publicTopAlbumsToggle");
+  const status = document.getElementById("publicTopAlbumsMessage");
+  if (!toggle) return;
+
+  const ready = Boolean(currentUser?.id && currentProfile?.id === currentUser.id);
+  const enabled = ready && currentProfile?.public_top_albums_enabled === true;
+  toggle.checked = enabled;
+  toggle.disabled = !ready;
+
+  if (status) {
+    status.textContent = message || (
+      !currentUser
+        ? "Sign in to choose your public profile sharing preference."
+        : !ready
+          ? "Loading your sharing preference…"
+          : enabled
+            ? "Sharing is on. Your public profile shows up to ten top-rated albums and their scores."
+            : "Sharing is off. Your top-rated albums are visible only to you."
+    );
+  }
+}
+
+async function updatePublicTopAlbumsSharing(enabled) {
+  const toggle = document.getElementById("publicTopAlbumsToggle");
+  if (!currentUser?.id || !currentProfile) {
+    syncPublicTopAlbumsSharingControls("Sign in to change this preference.");
+    return false;
+  }
+
+  const sessionSnapshot = capturePrivateSession();
+  if (toggle) toggle.disabled = true;
+  setMessage(document.getElementById("publicTopAlbumsMessage"), "Saving your privacy preference…");
+
+  try {
+    const { data, error } = await supabaseClient.rpc("set_public_top_albums_sharing", {
+      p_enabled: enabled === true
+    });
+
+    if (error) throw error;
+    if (!isPrivateSessionCurrent(sessionSnapshot)) return false;
+    if (typeof data !== "boolean") throw new Error("The sharing preference response was invalid.");
+
+    currentProfile = {
+      ...currentProfile,
+      public_top_albums_enabled: data
+    };
+    syncPublicTopAlbumsSharingControls(
+      data === true
+        ? "Sharing is on. Your public profile now shows up to ten top-rated albums and their scores."
+        : "Sharing is off. Your top-rated albums are now private."
+    );
+    if (profileModal && !profileModal.classList.contains("hidden")) renderProfileModalContent();
+    return true;
+  } catch (error) {
+    console.error("Profile sharing preference update failed", error);
+    if (isPrivateSessionCurrent(sessionSnapshot)) {
+      syncPublicTopAlbumsSharingControls("We could not save that preference. Your previous setting is unchanged.");
+    }
+    return false;
+  }
+}
+
+document.getElementById("publicTopAlbumsToggle")?.addEventListener("change", (event) => {
+  void updatePublicTopAlbumsSharing(event.currentTarget.checked);
+});
 
 
 function getUserDisplayName() {
@@ -2363,7 +2565,7 @@ function renderProfileModalContent() {
 
 
 
-     <div class="profile-section-title">Top 10 rated albums</div>
+     <div class="profile-section-title">Your top 10 rated albums</div>
 
      <div class="profile-top-albums">
 
@@ -2403,7 +2605,9 @@ function renderProfileModalContent() {
 
      <div class="profile-help-note">
 
-       Your public display name is your handle. Your email is not shown in the main app header.
+       Your email is never shown. ${currentProfile?.public_top_albums_enabled === true
+         ? "You have chosen to share up to 10 top-rated albums and their scores on your public profile. Your other ratings stay private."
+         : "These ratings are visible only to you. Top-ten album sharing is private by default and can be enabled in Account settings."}
 
      </div>
 
@@ -2481,6 +2685,10 @@ function showUserAccountMenu() {
       👤 My profile
     </button>
 
+    <button type="button" id="accountSettingsBtn">
+      ⚙️ Account settings
+    </button>
+
     <button type="button" id="accountLogoutBtn" class="account-logout-btn">
       ↪ Logout
     </button>
@@ -2505,6 +2713,14 @@ function showUserAccountMenu() {
     ?.addEventListener("click", async () => {
       menu.remove();
       await showUserProfile();
+    });
+
+  document
+    .getElementById("accountSettingsBtn")
+    ?.addEventListener("click", () => {
+      menu.remove();
+      showOnlySection("settingsSection");
+      syncPublicTopAlbumsSharingControls();
     });
 
   document
@@ -2553,6 +2769,7 @@ function updateSessionUI() {
   }
 
   updateAdminAccessUI();
+  syncPublicTopAlbumsSharingControls();
   if (currentUser && isAdmin && window.BOM_DISABLE_OPTIONAL_EDGE_ADMIN_TOOLS !== true) {
     window.BOMEmailAnnouncements?.loadAdmin(supabaseClient);
   }
@@ -2890,37 +3107,39 @@ function getAlbumNameById(albumId) {
 
 }
 
+const COMMUNITY_RATING_COUNT_BANDS = new Set(["3–5", "6–10", "11+"]);
+
+function normaliseCommunityRatingCountBand(value) {
+  const band = String(value || "").trim();
+  return COMMUNITY_RATING_COUNT_BANDS.has(band) ? band : "";
+}
+
+function getCommunityRatingBandRank(value) {
+  const band = normaliseCommunityRatingCountBand(value);
+  return band === "11+" ? 3 : band === "6–10" ? 2 : band === "3–5" ? 1 : 0;
+}
+
+function formatCommunityRatingBand(value, noun = "community ratings") {
+  const band = normaliseCommunityRatingCountBand(value);
+  return band ? `${band} ${noun}` : "Insufficient community ratings";
+}
+
 
 
 function getAlbumAverage(albumId) {
 
+  const communitySummary = communityAlbumRatingSummariesById.get(Number(albumId));
+  if (communitySummary?.band) return communitySummary;
+
   const discoverStats = discoverAlbumStatsById.get(Number(albumId));
-  if (discoverStats && discoverStats.ratingCount > 0) {
+  if (discoverStats?.ratingCountBand) {
     return {
       avg: discoverStats.averageRating,
-      count: discoverStats.ratingCount
+      band: discoverStats.ratingCountBand
     };
   }
 
-  const ratings = allAlbumRatings
-
-    .filter((row) => Number(row.album_id) === Number(albumId))
-
-    .map((row) => Number(row.rating));
-
-
-
-  if (ratings.length === 0) return null;
-
-
-
-  return {
-
-    avg: ratings.reduce((sum, value) => sum + value, 0) / ratings.length,
-
-    count: ratings.length
- 
-  };
+  return null;
 
 }
 
@@ -2928,39 +3147,8 @@ function getAlbumAverage(albumId) {
 
 function getSongAverage(songId) {
   const selectedSong = allSongs.find(song => Number(song.id) === Number(songId));
-  const canonicalId = getCanonicalSongId(selectedSong);
-  const canonicalRows = canonicalId
-    ? allSongRatings.filter(row => row.canonical_song_id === canonicalId)
-    : [];
-  if (canonicalRows.length) {
-    const ratings = canonicalRows.map(row => Number(row.rating));
-    return {
-      avg: ratings.reduce((sum, value) => sum + value, 0) / ratings.length,
-      count: ratings.length
-    };
-  }
-  const occurrenceIds = new Set(getSongRatingOccurrenceIds(songId));
-  const ratingsByUser = new Map();
-  allSongRatings.forEach((row) => {
-    if (occurrenceIds.has(Number(row.song_id)) && !ratingsByUser.has(row.user_id)) {
-      ratingsByUser.set(row.user_id, Number(row.rating));
-    }
-  });
-  const ratings = [...ratingsByUser.values()];
-
-
-
-  if (ratings.length === 0) return null;
-
-
-
-  return {
-
-    avg: ratings.reduce((sum, value) => sum + value, 0) / ratings.length,
-
-    count: ratings.length
-
-  };
+  const key = getCommunitySongRatingKey(selectedSong || { id: songId });
+  return communitySongRatingSummariesByKey.get(key) || null;
 
 }
 
@@ -3029,6 +3217,11 @@ function getSongRatingIdentity(song) {
   if (canonicalId) return `canonical:${canonicalId}`;
   const recordingId = getConfirmedMusicBrainzRecordingId(song);
   return recordingId ? `musicbrainz:${recordingId}` : `song:${Number(song?.id)}`;
+}
+
+function getCommunitySongRatingKey(song) {
+  const canonicalId = getCanonicalSongId(song);
+  return canonicalId ? `canonical:${canonicalId}` : `song:${Number(song?.id)}`;
 }
 
 function getSongRatingOccurrenceIds(songId) {
@@ -3278,17 +3471,16 @@ const yourRating = yourRatingRow ? Number(yourRatingRow.rating) : null;
 
     if (isStageOnePresentation()) {
       if (avgData) {
-        const count = Number(avgData.count || 0);
         averageEl.innerHTML = `<strong>${avgData.avg.toFixed(1)}</strong><span> / 10</span>`;
-        averageEl.title = `${count} community rating${count === 1 ? "" : "s"}`;
-        averageEl.setAttribute("aria-label", `${avgData.avg.toFixed(1)} out of 10 from ${count} community rating${count === 1 ? "" : "s"}`);
+        averageEl.title = formatCommunityRatingBand(avgData.band);
+        averageEl.setAttribute("aria-label", `${avgData.avg.toFixed(1)} out of 10 from ${formatCommunityRatingBand(avgData.band)}`);
       } else {
-        averageEl.textContent = "—";
+        averageEl.textContent = "Awaiting 3 ratings";
         averageEl.removeAttribute("title");
-        averageEl.setAttribute("aria-label", "No community ratings");
+        averageEl.setAttribute("aria-label", "Awaiting 3 community ratings");
       }
     } else {
-      averageEl.textContent = avgData ? `⭐ ${avgData.avg.toFixed(1)} / 10` : "No ratings";
+      averageEl.textContent = avgData ? `⭐ ${avgData.avg.toFixed(1)} / 10` : "Awaiting 3 community ratings";
     }
 
   }
@@ -3324,6 +3516,7 @@ function getBoundedCatalogueDiagnostic(error) {
 }
 
 function handleCatalogueLoadFailure(error) {
+  if (isStalePrivateSessionError(error)) return false;
   console.error("Catalogue load failed", getBoundedCatalogueDiagnostic(error));
   renderStageOneDiscoverError();
   return false;
@@ -3349,16 +3542,17 @@ let discoverLoadPromise = null;
 async function loadDiscoverData() {
   if (fullCatalogueReady) return;
   if (discoverLoadPromise) return discoverLoadPromise;
+  const sessionSnapshot = capturePrivateSession();
 
   const load = (async () => {
     const albums = await fetchAllRows("discover_album_catalogue", "title");
     let personalRatings = [];
 
-    if (currentUser) {
+    if (sessionSnapshot.userId && isPrivateSessionCurrent(sessionSnapshot)) {
       const { data, error } = await supabaseClient
         .from("ratings")
         .select("user_id, album_id, rating")
-        .eq("user_id", currentUser.id)
+        .eq("user_id", sessionSnapshot.userId)
         .order("id", { ascending: true });
       if (error) throw error;
       personalRatings = data || [];
@@ -3366,12 +3560,17 @@ async function loadDiscoverData() {
 
     if (fullCatalogueReady) return;
     allAlbums = albums || [];
-    allAlbumRatings = personalRatings;
+    if (isPrivateSessionCurrent(sessionSnapshot)) allAlbumRatings = personalRatings;
     discoverAlbumStatsById = new Map(allAlbums.map((album) => [Number(album.id), {
       trackCount: Number(album.discover_track_count || 0),
-      averageRating: Number(album.discover_average_rating || 0),
-      ratingCount: Number(album.discover_rating_count || 0)
+      averageRating: Number(album.discover_rounded_average),
+      ratingCountBand: normaliseCommunityRatingCountBand(album.discover_rating_count_band)
     }]));
+    mergeCommunityAlbumRatingSummaries(allAlbums.map((album) => ({
+      album_id: album.id,
+      rounded_average: album.discover_rounded_average,
+      rating_count_band: album.discover_rating_count_band
+    })));
   })();
 
   discoverLoadPromise = load;
@@ -3401,17 +3600,22 @@ async function refreshSessionUI() {
     if (result.error) throw result.error;
     session = result.data.session;
   } catch (error) {
-    currentUser = null;
+    const previousUserId = setCurrentUser(null);
+    await reconcilePrivateRatingSession(previousUserId);
     updateSessionUI();
     setMessage(authMessage, "Session error. Please try signing in again.");
     renderStageOneDiscoverError();
     return false;
   }
 
-  currentUser = session ? session.user : null;
+  const previousUserId = setCurrentUser(session ? session.user : null);
+  const sessionSnapshot = capturePrivateSession();
+  await reconcilePrivateRatingSession(previousUserId);
+  if (!isPrivateSessionCurrent(sessionSnapshot)) return false;
   if (passwordRecovery?.reconcileSession(session)) return true;
 
   await ensureUserProfile();
+  if (!isPrivateSessionCurrent(sessionSnapshot)) return false;
   updateSessionUI();
   return refreshDiscoverUI();
 }
@@ -3443,7 +3647,7 @@ async function signUp() {
   }
 
   const { data: existingHandle, error: handleCheckError } = await supabaseClient
-    .from("profiles")
+    .from("public_member_profiles")
     .select("id")
     .eq("handle", handle)
     .maybeSingle();
@@ -3550,9 +3754,15 @@ async function logIn() {
 
 
 
-    currentUser = data.user || null;
+    const previousUserId = setCurrentUser(data.user || null);
+    const sessionSnapshot = capturePrivateSession();
+
+    await reconcilePrivateRatingSession(previousUserId);
+    if (!isPrivateSessionCurrent(sessionSnapshot)) return;
 
     await ensureUserProfile();
+
+    if (!isPrivateSessionCurrent(sessionSnapshot)) return;
 
     updateSessionUI();
 
@@ -3584,6 +3794,8 @@ async function logOut() {
 
   try {
 
+    const logoutSnapshot = capturePrivateSession();
+
     passwordRecovery?.clear({ notify: false });
 
     const { error } = await supabaseClient.auth.signOut();
@@ -3600,7 +3812,10 @@ async function logOut() {
 
 
 
-    currentUser = null;
+    if (!isPrivateSessionCurrent(logoutSnapshot)) return;
+    const previousUserId = setCurrentUser(null);
+
+    await reconcilePrivateRatingSession(previousUserId);
 
     updateSessionUI();
 
@@ -3730,6 +3945,30 @@ function mergeRatingRows(existingRows, incomingRows, keyForRow) {
   return [...merged.values()];
 }
 
+function mergeCommunityAlbumRatingSummaries(rows) {
+  (rows || []).forEach((row) => {
+    const albumId = Number(row?.album_id);
+    const band = normaliseCommunityRatingCountBand(row?.rating_count_band);
+    const avg = Number(row?.rounded_average);
+    if (!Number.isSafeInteger(albumId) || albumId <= 0 || !band || !Number.isFinite(avg)) return;
+    communityAlbumRatingSummariesById.set(albumId, { avg, band });
+  });
+}
+
+function mergeCommunitySongRatingSummaries(rows) {
+  (rows || []).forEach((row) => {
+    const key = String(row?.rating_key || (
+      row?.canonical_song_id
+        ? `canonical:${String(row.canonical_song_id).toLowerCase()}`
+        : `song:${Number(row?.song_id)}`
+    ));
+    const band = normaliseCommunityRatingCountBand(row?.rating_count_band);
+    const avg = Number(row?.rounded_average);
+    if (!/^(canonical:[0-9a-f-]{36}|song:\d+)$/.test(key) || !band || !Number.isFinite(avg)) return;
+    communitySongRatingSummariesByKey.set(key, { avg, band });
+  });
+}
+
 async function loadSongDetailOccurrence(songId) {
   const id = Number(songId);
   if (!Number.isSafeInteger(id) || id <= 0 || loadedSongDetailIds.has(id)) return null;
@@ -3766,6 +4005,194 @@ async function fetchRowsInChunks(tableName, columnName, values, columns = "*", e
   return rows;
 }
 
+async function fetchOwnerRowsInChunks(
+  tableName,
+  columnName,
+  values,
+  columns = "*",
+  userId = currentUser?.id,
+  sessionSnapshot = capturePrivateSession(userId)
+) {
+  if (!userId) return [];
+  assertPrivateSessionCurrent(sessionSnapshot);
+  const uniqueValues = [...new Set((values || []).filter((value) => value !== null && value !== undefined && value !== ""))];
+  if (!uniqueValues.length) return [];
+  const rows = [];
+  for (let offset = 0; offset < uniqueValues.length; offset += 100) {
+    const { data, error } = await supabaseClient
+      .from(tableName)
+      .select(columns)
+      .eq("user_id", userId)
+      .in(columnName, uniqueValues.slice(offset, offset + 100));
+    if (error) throw error;
+    assertPrivateSessionCurrent(sessionSnapshot);
+    rows.push(...(data || []));
+  }
+  return rows;
+}
+
+async function fetchAllOwnerRows(
+  tableName,
+  columns,
+  userId = currentUser?.id,
+  sessionSnapshot = capturePrivateSession(userId)
+) {
+  if (!userId) return [];
+  assertPrivateSessionCurrent(sessionSnapshot);
+  const rows = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabaseClient
+      .from(tableName)
+      .select(columns)
+      .eq("user_id", userId)
+      .order("id", { ascending: true })
+      .range(from, from + 999);
+    if (error) throw error;
+    assertPrivateSessionCurrent(sessionSnapshot);
+    rows.push(...(data || []));
+    if (!data || data.length < 1000) break;
+  }
+  return rows;
+}
+
+async function fetchAllSessionRows(tableName, orderColumn, columns, sessionSnapshot) {
+  assertPrivateSessionCurrent(sessionSnapshot);
+  const rows = await fetchAllRows(tableName, orderColumn, columns);
+  assertPrivateSessionCurrent(sessionSnapshot);
+  return rows;
+}
+
+function closeAndRemovePrivateDialog(id) {
+  const dialog = document.getElementById(id);
+  if (!dialog) return;
+  try {
+    if (dialog.open && typeof dialog.close === "function") dialog.close();
+  } finally {
+    dialog.remove();
+  }
+}
+
+function purgePrivateSessionUI() {
+  [
+    "bomQuickRate",
+    "bomBondSpecial",
+    "bomChristmasSpecial",
+    "bomChristmasNumberOne"
+  ].forEach(closeAndRemovePrivateDialog);
+  document.querySelector("[data-bom-christmas-number-one-entry]")?.remove();
+  document.getElementById("accountDropdown")?.remove();
+
+  if (profileModal) {
+    profileModal.classList.add("hidden");
+    profileModal.setAttribute("aria-hidden", "true");
+    profileModal.replaceChildren();
+    document.body.classList.remove("profile-open");
+  }
+
+  // Game modules retain their root in a closure. Replacing the root keeps any
+  // delayed account-A completion detached from the account-B Discover screen.
+  if (recommendationsList?.isConnected) {
+    const replacement = recommendationsList.cloneNode(false);
+    recommendationsList.replaceWith(replacement);
+    recommendationsList = replacement;
+  }
+
+  // The admin Christmas preview binds stateful listeners to its container.
+  // Replace it so a later administrator cannot inherit the prior session's
+  // selected candidate, preview payload, listeners, or countdown timer.
+  if (christmasNumberOneAdminPreview?.isConnected) {
+    const replacement = christmasNumberOneAdminPreview.cloneNode(false);
+    replacement.removeAttribute("data-cno-mounted");
+    christmasNumberOneAdminPreview.replaceWith(replacement);
+    christmasNumberOneAdminPreview = replacement;
+  }
+  christmasNumberOnePublicSync = null;
+
+  renderLibrary();
+  renderRecommendations();
+  if (selectedItem && selectedItemDetail) {
+    selectedItemDetail.innerHTML = '<p class="small" aria-busy="true">Refreshing this page for the signed-in account…</p>';
+    void renderSelectedItem().catch((error) => {
+      if (!isStalePrivateSessionError(error)) handleCatalogueLoadFailure(error);
+    });
+  }
+}
+
+function invalidatePrivateSessionState() {
+  artistRenderGeneration += 1;
+  renderSelectedItem.generation = (renderSelectedItem.generation || 0) + 1;
+  allAlbumRatings = [];
+  allSongRatings = [];
+  followedArtists = [];
+  currentProfile = null;
+  isAdmin = false;
+  adminAlbumRatingCountsById = new Map();
+  adminSongRatingCountsById = new Map();
+  libraryLoadPromise = null;
+  discoverLoadPromise = null;
+  albumDetailLoadPromises.clear();
+  artistDetailLoadPromises.clear();
+  artistDetailDataCache.clear();
+  albumRecommendationLoads.clear();
+  quickRateCoreCache = null;
+  quickRateCorePromise = null;
+  quickRateHistoryRestore = null;
+  invalidateQuickRateYearDataCache();
+  historicalChartRatingViewer = null;
+  historicalChartRatingSummaries.clear();
+  resetSpotifyExportDisplay();
+  setSpotifySyncButtonsDisabled(false);
+  resetAppleMusicExportDisplay();
+  setAppleMusicPlaylistButtonsDisabled(false);
+  resetAmazonMusicExportDisplay();
+  setAmazonMusicPlaylistButtonsDisabled(false);
+  document.getElementById("latestMembers")?.replaceChildren();
+  purgePrivateSessionUI();
+  updateAdminAccessUI();
+}
+
+async function reconcilePrivateRatingSession(previousUserId = "") {
+  const nextUserId = currentUser?.id || "";
+  if (previousUserId === nextUserId) return;
+
+  if (!nextUserId || !fullCatalogueReady) return;
+  const sessionSnapshot = capturePrivateSession(nextUserId);
+  const [albumRatings, songRatings] = await Promise.all([
+    fetchAllOwnerRows("ratings", "user_id,album_id,rating", nextUserId, sessionSnapshot),
+    fetchAllOwnerRows("song_ratings", "user_id,song_id,canonical_song_id,rating", nextUserId, sessionSnapshot)
+  ]);
+  assertPrivateSessionCurrent(sessionSnapshot);
+  allAlbumRatings = albumRatings;
+  allSongRatings = songRatings;
+}
+
+async function loadCommunityRatingContext({ albumIds = [], songs = [], songRatingKeys = [] } = {}) {
+  const uniqueAlbumIds = [...new Set(albumIds.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))];
+  const uniqueSongKeys = [...new Set([
+    ...songRatingKeys.map((key) => String(key || "")),
+    ...songs.map(getCommunitySongRatingKey)
+  ].filter((key) => /^(canonical:[0-9a-f-]{36}|song:\d+)$/.test(key)))];
+  uniqueAlbumIds.forEach((id) => communityAlbumRatingSummariesById.delete(id));
+  uniqueSongKeys.forEach((key) => communitySongRatingSummariesByKey.delete(key));
+  const [albumSummaries, songSummaries] = await Promise.all([
+    fetchRowsInChunks(
+      "community_album_rating_summaries",
+      "album_id",
+      uniqueAlbumIds,
+      "album_id,rounded_average,rating_count_band"
+    ),
+    fetchRowsInChunks(
+      "community_song_rating_summaries",
+      "rating_key",
+      uniqueSongKeys,
+      "rating_key,canonical_song_id,song_id,rounded_average,rating_count_band"
+    )
+  ]);
+  mergeCommunityAlbumRatingSummaries(albumSummaries);
+  mergeCommunitySongRatingSummaries(songSummaries);
+  return { albumSummaries, songSummaries };
+}
+
 async function fetchSelectedAlbumRow(selection) {
   const albumId = Number(selection?.savedAlbumId || selection?.albumId || selection?.album_id || selection?.id || 0);
   if (Number.isSafeInteger(albumId) && albumId > 0) {
@@ -3791,6 +4218,7 @@ async function fetchSelectedAlbumRow(selection) {
 
 async function loadAlbumDetailData(selection) {
   if (fullCatalogueReady || selection?.type !== "album") return null;
+  const sessionSnapshot = capturePrivateSession();
   const key = String(selection.savedAlbumId || selection.albumId || selection.album_id || selection.id || selection.externalId || `${selection.title || ""}\n${selection.artist || ""}`);
   if (albumDetailLoadPromises.has(key)) return albumDetailLoadPromises.get(key);
 
@@ -3798,12 +4226,15 @@ async function loadAlbumDetailData(selection) {
     const album = await fetchSelectedAlbumRow(selection);
     if (!album) return null;
 
-    const [{ data: albumSongs, error: songsError }, { data: albumRatings, error: ratingsError }] = await Promise.all([
+    const [{ data: albumSongs, error: songsError }, albumRatingResult] = await Promise.all([
       supabaseClient.from("songs").select("*").eq("album_id", Number(album.id)).order("track_position", { ascending: true }),
-      supabaseClient.from("ratings").select("user_id,album_id,rating").eq("album_id", Number(album.id))
+      sessionSnapshot.userId && isPrivateSessionCurrent(sessionSnapshot)
+        ? supabaseClient.from("ratings").select("user_id,album_id,rating").eq("user_id", sessionSnapshot.userId).eq("album_id", Number(album.id))
+        : Promise.resolve({ data: [], error: null })
     ]);
     if (songsError) throw songsError;
-    if (ratingsError) throw ratingsError;
+    if (albumRatingResult.error) throw albumRatingResult.error;
+    const albumRatings = albumRatingResult.data || [];
 
     const visibleAlbumSongs = (albumSongs || []).filter((song) => !song.is_deleted);
     const canonicalIds = visibleAlbumSongs.map((song) => getCanonicalSongId(song)).filter(Boolean);
@@ -3817,17 +4248,19 @@ async function loadAlbumDetailData(selection) {
     ]);
     const relatedSongs = mergeRowsById(visibleAlbumSongs, [...canonicalOccurrences, ...recordingOccurrences])
       .filter((song) => !song.is_deleted);
-    const relatedSongIds = relatedSongs.map((song) => Number(song.id)).filter(Number.isSafeInteger);
-    const [occurrenceRatings, canonicalRatings] = await Promise.all([
-      fetchRowsInChunks("song_ratings", "song_id", relatedSongIds, "user_id,song_id,canonical_song_id,rating"),
-      fetchRowsInChunks("song_ratings", "canonical_song_id", canonicalIds, "user_id,song_id,canonical_song_id,rating")
-    ]);
-
     allAlbums = mergeRowsById(allAlbums, [album]);
     allSongs = mergeRowsById(allSongs, relatedSongs);
-    allAlbumRatings = mergeRatingRows(allAlbumRatings, albumRatings || [], (row) => `${row.user_id}:${row.album_id}`);
-    allSongRatings = mergeRatingRows(allSongRatings, [...occurrenceRatings, ...canonicalRatings], (row) => `${row.user_id}:${row.canonical_song_id || `song:${row.song_id}`}`);
     loadedAlbumDetailIds.add(Number(album.id));
+    const relatedSongIds = relatedSongs.map((song) => Number(song.id)).filter(Number.isSafeInteger);
+    const [occurrenceRatings, canonicalRatings] = await Promise.all([
+      fetchOwnerRowsInChunks("song_ratings", "song_id", relatedSongIds, "user_id,song_id,canonical_song_id,rating", sessionSnapshot.userId, sessionSnapshot),
+      fetchOwnerRowsInChunks("song_ratings", "canonical_song_id", canonicalIds, "user_id,song_id,canonical_song_id,rating", sessionSnapshot.userId, sessionSnapshot),
+      loadCommunityRatingContext({ albumIds: [album.id], songs: relatedSongs })
+    ]);
+
+    assertPrivateSessionCurrent(sessionSnapshot);
+    allAlbumRatings = mergeRatingRows(allAlbumRatings, albumRatings, (row) => `${row.user_id}:${row.album_id}`);
+    allSongRatings = mergeRatingRows(allSongRatings, [...occurrenceRatings, ...canonicalRatings], (row) => `${row.user_id}:${row.canonical_song_id || `song:${row.song_id}`}`);
     return { album, songs: visibleAlbumSongs };
   })();
 
@@ -3847,6 +4280,7 @@ function getArtistDetailDataKey(selection = {}) {
 
 async function loadArtistDetailData(selection) {
   if (fullCatalogueReady || selection?.type !== "artist") return null;
+  const sessionSnapshot = capturePrivateSession();
   const artistName = normaliseText(selection.name || selection.artist || selection.title || "");
   if (!artistName) return null;
   const key = getArtistDetailDataKey(selection);
@@ -3861,13 +4295,14 @@ async function loadArtistDetailData(selection) {
       artistId
         ? supabaseClient.from("artist_catalog").select("artist_name,musicbrainz_artist_id").eq("musicbrainz_artist_id", artistId).limit(1).maybeSingle()
         : supabaseClient.from("artist_catalog").select("artist_name,musicbrainz_artist_id").ilike("artist_name", artistName).limit(1).maybeSingle(),
-      currentUser
+      sessionSnapshot.userId
         ? supabaseClient.from("followed_artists").select("artist_name").ilike("artist_name", artistName)
         : Promise.resolve({ data: [], error: null }),
       supabaseClient.from("catalogue_release_group_exclusions").select("musicbrainz_release_group_id").ilike("artist", artistName)
     ]);
     const firstError = [albumsResult, songsResult, catalogResult, followedResult, exclusionsResult].find((result) => result?.error)?.error;
     if (firstError) throw firstError;
+    assertPrivateSessionCurrent(sessionSnapshot);
 
     const albums = (albumsResult.data || []).filter((album) => !album.is_deleted);
     const artistSongs = (songsResult.data || []).filter((song) => !song.is_deleted);
@@ -3878,16 +4313,19 @@ async function loadArtistDetailData(selection) {
       .map((song) => getConfirmedMusicBrainzRecordingId(song))
       .filter(Boolean);
     const [albumRatings, recordingOccurrences] = await Promise.all([
-      fetchRowsInChunks("ratings", "album_id", albumIds, "user_id,album_id,rating"),
+      fetchOwnerRowsInChunks("ratings", "album_id", albumIds, "user_id,album_id,rating", sessionSnapshot.userId, sessionSnapshot),
       fetchRowsInChunks("songs", "external_id", recordingIds, "*")
     ]);
     const relatedSongs = mergeRowsById(artistSongs, recordingOccurrences)
       .filter((song) => !song.is_deleted);
     const relatedSongIds = relatedSongs.map((song) => Number(song.id)).filter(Number.isSafeInteger);
     const [occurrenceRatings, canonicalRatings] = await Promise.all([
-      fetchRowsInChunks("song_ratings", "song_id", relatedSongIds, "user_id,song_id,canonical_song_id,rating"),
-      fetchRowsInChunks("song_ratings", "canonical_song_id", canonicalIds, "user_id,song_id,canonical_song_id,rating")
+      fetchOwnerRowsInChunks("song_ratings", "song_id", relatedSongIds, "user_id,song_id,canonical_song_id,rating", sessionSnapshot.userId, sessionSnapshot),
+      fetchOwnerRowsInChunks("song_ratings", "canonical_song_id", canonicalIds, "user_id,song_id,canonical_song_id,rating", sessionSnapshot.userId, sessionSnapshot),
+      loadCommunityRatingContext({ albumIds, songs: relatedSongs })
     ]);
+    assertPrivateSessionCurrent(sessionSnapshot);
+    const songRatings = mergeRatingRows([], [...occurrenceRatings, ...canonicalRatings], (row) => `${row.user_id}:${row.canonical_song_id || `song:${row.song_id}`}`);
     const resolvedArtistId = artistId || catalogResult.data?.musicbrainz_artist_id || "";
     const data = {
       artistName,
@@ -3896,7 +4334,7 @@ async function loadArtistDetailData(selection) {
       artistSongs,
       relatedSongs,
       albumRatings,
-      songRatings: mergeRatingRows([], [...occurrenceRatings, ...canonicalRatings], (row) => `${row.user_id}:${row.canonical_song_id || `song:${row.song_id}`}`),
+      songRatings,
       followed: Boolean(followedResult.data?.length),
       excludedReleaseGroupIds: new Set((exclusionsResult.data || []).map((row) => String(row.musicbrainz_release_group_id || "").toLowerCase()).filter(Boolean))
     };
@@ -3918,70 +4356,72 @@ async function ensureFullCatalogue() {
   if (!fullCatalogueReady) await loadLibrary();
 }
 
+async function loadAdminRatingCounts() {
+  if (!isAdmin) {
+    adminAlbumRatingCountsById = new Map();
+    adminSongRatingCountsById = new Map();
+    return;
+  }
+  const sessionSnapshot = capturePrivateSession();
+  const [albumRows, songRows] = await Promise.all([
+    fetchAllRows("ratings", "id", "album_id"),
+    fetchAllRows("song_ratings", "id", "song_id")
+  ]);
+  if (!isPrivateSessionCurrent(sessionSnapshot) || !isAdmin) return;
+  adminAlbumRatingCountsById = new Map();
+  adminSongRatingCountsById = new Map();
+  albumRows.forEach((row) => {
+    const id = Number(row.album_id);
+    adminAlbumRatingCountsById.set(id, (adminAlbumRatingCountsById.get(id) || 0) + 1);
+  });
+  songRows.forEach((row) => {
+    const id = Number(row.song_id);
+    adminSongRatingCountsById.set(id, (adminSongRatingCountsById.get(id) || 0) + 1);
+  });
+}
+
 async function loadLibrary() {
   if (libraryLoadPromise) return libraryLoadPromise;
+  const sessionSnapshot = capturePrivateSession();
 
   const load = (async () => {
+    const publicCataloguePromise = Promise.all([
+      fetchAllRows("albums", "title"),
+      fetchAllRows("songs", "id"),
+      fetchAllRows("community_album_rating_summaries", "album_id", "album_id,rounded_average,rating_count_band", null),
+      fetchAllRows("community_song_rating_summaries", "rating_key", "rating_key,canonical_song_id,song_id,rounded_average,rating_count_band", null),
+      fetchAllRows("canonical_recordings", "created_at"),
+      fetchAllRows("catalogue_release_group_exclusions", "musicbrainz_release_group_id", "musicbrainz_release_group_id", null)
+    ]);
+    const privateRowsPromise = Promise.all([
+      fetchAllOwnerRows("ratings", "user_id,album_id,rating", sessionSnapshot.userId, sessionSnapshot),
+      fetchAllOwnerRows("song_ratings", "user_id,song_id,canonical_song_id,rating", sessionSnapshot.userId, sessionSnapshot),
+      fetchAllSessionRows("followed_artists", "artist_name", "artist_name", sessionSnapshot)
+    ]);
+    const [publicResult, privateResult] = await Promise.allSettled([
+      publicCataloguePromise,
+      privateRowsPromise
+    ]);
+    if (publicResult.status === "rejected") throw publicResult.reason;
+    const [albums, songs, albumSummaries, songSummaries, canonicalRecordings, exclusions] = publicResult.value;
 
-  const albums = await fetchAllRows("albums", "title");
-	
-	const songs = await fetchAllRows("songs", "id");
-allSongs = songs;
-
-
-
-
-  const albumRatings = await fetchAllRows(
-    "ratings",
-    "id",
-    "user_id, album_id, rating"
-  );
-
-
-
-  const songRatings = await fetchAllRows(
-    "song_ratings",
-    "id",
-    "user_id, song_id, canonical_song_id, rating"
-  );
-
-  const canonicalRecordings = await fetchAllRows(
-    "canonical_recordings",
-    "created_at"
-  );
-
-
-
-  const followed = await fetchAllRows(
-    "followed_artists",
-    "artist_name",
-    "artist_name"
-  );
-
-  const exclusions = await fetchAllRows(
-    "catalogue_release_group_exclusions",
-    "musicbrainz_release_group_id",
-    "musicbrainz_release_group_id",
-    null
-  );
-
-
-
-  allAlbums = albums || [];
-
-  allSongs = songs || [];
-
-  allAlbumRatings = albumRatings || [];
-
-  allSongRatings = songRatings || [];
-
-  allCanonicalRecordings = canonicalRecordings || [];
-
-  followedArtists = followed || [];
-
-  excludedReleaseGroupIds = new Set((exclusions || []).map((row) => String(row.musicbrainz_release_group_id || "").toLowerCase()).filter(Boolean));
-  fullCatalogueReady = true;
-  discoverAlbumStatsById = new Map();
+    allAlbums = albums || [];
+    allSongs = songs || [];
+    communityAlbumRatingSummariesById = new Map();
+    communitySongRatingSummariesByKey = new Map();
+    mergeCommunityAlbumRatingSummaries(albumSummaries);
+    mergeCommunitySongRatingSummaries(songSummaries);
+    allCanonicalRecordings = canonicalRecordings || [];
+    excludedReleaseGroupIds = new Set((exclusions || []).map((row) => String(row.musicbrainz_release_group_id || "").toLowerCase()).filter(Boolean));
+    if (privateResult.status === "rejected") throw privateResult.reason;
+    assertPrivateSessionCurrent(sessionSnapshot);
+    const [albumRatings, songRatings, followed] = privateResult.value;
+    allAlbumRatings = albumRatings || [];
+    allSongRatings = songRatings || [];
+    followedArtists = followed || [];
+    await loadAdminRatingCounts();
+    assertPrivateSessionCurrent(sessionSnapshot);
+    fullCatalogueReady = true;
 
   })();
 
@@ -3997,6 +4437,8 @@ allSongs = songs;
 
 
 async function followArtistByName(artistName) {
+  if (!currentUser) return false;
+  const sessionSnapshot = capturePrivateSession();
 
   const cleanName = normaliseText(artistName);
 
@@ -4028,6 +4470,8 @@ async function followArtistByName(artistName) {
 
   }
 
+  if (!isPrivateSessionCurrent(sessionSnapshot)) return false;
+
 
 
   if (!followedArtists.some((row) => normaliseCompare(row.artist_name) === normaliseCompare(cleanName))) {
@@ -4046,6 +4490,8 @@ async function followArtistByName(artistName) {
 
 
 async function unfollowArtistByName(artistName) {
+  if (!currentUser) return false;
+  const sessionSnapshot = capturePrivateSession();
 
   const cleanName = normaliseText(artistName);
 
@@ -4070,6 +4516,8 @@ async function unfollowArtistByName(artistName) {
     return false;
 
   }
+
+  if (!isPrivateSessionCurrent(sessionSnapshot)) return false;
 
 
 
@@ -4459,12 +4907,12 @@ function getTopRatedSongsByArtist(artistName, limit = 6) {
     .map((song) => {
       const avg = getSongAverage(song.id);
       const linkedAlbum = song.album_id ? allAlbums.find((album) => Number(album.id) === Number(song.album_id)) : null;
-      return { ...song, avgScore: avg ? avg.avg : 0, ratingCount: avg ? avg.count : 0, linkedAlbum };
+      return { ...song, avgScore: avg ? avg.avg : 0, ratingCountBand: avg?.band || "", linkedAlbum };
     })
     .filter((song) => song.avgScore > 0)
     .sort((a, b) => {
       if (b.avgScore !== a.avgScore) return b.avgScore - a.avgScore;
-      return b.ratingCount - a.ratingCount;
+      return getCommunityRatingBandRank(b.ratingCountBand) - getCommunityRatingBandRank(a.ratingCountBand);
     })
     .slice(0, limit);
 
@@ -4507,15 +4955,22 @@ function getSimilarArtistsLocal(artistName, limit = 8) {
 
   const ratedArtistScores = new Map();
 
-  allAlbumRatings
-    .filter((row) => !currentUser || row.user_id === currentUser.id)
-    .forEach((row) => {
+  const ratingSignals = currentUser
+    ? allAlbumRatings
+        .filter((row) => row.user_id === currentUser.id)
+        .map((row) => ({ album_id: row.album_id, score: Number(row.rating || 0), weight: 1 }))
+    : allAlbums.flatMap((album) => {
+        const summary = getAlbumAverage(album.id);
+        return summary ? [{ album_id: album.id, score: Number(summary.avg), weight: getCommunityRatingBandRank(summary.band) }] : [];
+      });
+
+  ratingSignals.forEach((row) => {
       const album = allAlbums.find((item) => Number(item.id) === Number(row.album_id));
       if (!album || normaliseCompare(album.artist) === target) return;
       const artistKey = normaliseText(album.artist);
       const previous = ratedArtistScores.get(artistKey) || { name: artistKey, score: 0, count: 0, cover: "" };
-      previous.score += Number(row.rating || 0);
-      previous.count += 1;
+      previous.score += Number(row.score || 0) * Number(row.weight || 0);
+      previous.count += Number(row.weight || 0);
       previous.cover = previous.cover || getAlbumArtworkUrl(album);
       ratedArtistScores.set(artistKey, previous);
     });
@@ -4659,8 +5114,8 @@ async function buildMoreFromArtistSection(artistName, currentAlbumId = null) {
     : `<p class="small">No studio albums found for this artist yet.</p>`;
 
   const topSongsHtml = topSongs.length
-    ? buildHorizontalCarousel(topSongs.map((song) => renderPosterCard(song, { type: "song", coverUrl: song.linkedAlbum ? getAlbumArtworkUrl(song.linkedAlbum) : "", meta: `⭐ ${song.avgScore.toFixed(1)} / 10 (${song.ratingCount} rating${song.ratingCount === 1 ? "" : "s"})`, wrapperAttrs: `data-library-type="song" data-song-id="${song.id}"` })).join(""), "top-songs-carousel")
-    : `<p class="small">No rated songs by this artist yet.</p>`;
+    ? buildHorizontalCarousel(topSongs.map((song) => renderPosterCard(song, { type: "song", coverUrl: song.linkedAlbum ? getAlbumArtworkUrl(song.linkedAlbum) : "", meta: `⭐ ${song.avgScore.toFixed(1)} / 10 (${formatCommunityRatingBand(song.ratingCountBand)})`, wrapperAttrs: `data-library-type="song" data-song-id="${song.id}"` })).join(""), "top-songs-carousel")
+    : `<p class="small">Awaiting 3 community ratings for this artist's songs.</p>`;
 
   const similarHtml = await buildSimilarArtistsSection(cleanArtist);
 
@@ -4948,7 +5403,7 @@ function buildStageOneDiscoverAlbum(album) {
     artist: album.artist || "",
     artworkUrl: getAlbumArtworkUrl(album),
     year: getStageOneDiscoverYear(album),
-    community: average ? { average: Number(average.avg), count: Number(average.count || 0) } : null
+    community: average ? { average: Number(average.avg), countBand: average.band } : null
   };
 }
 
@@ -5107,9 +5562,9 @@ function renderLibrary() {
 
             meta: avgData
 
-              ? `⭐ ${avgData.avg.toFixed(1)} / 10 (${avgData.count} rating${avgData.count === 1 ? "" : "s"})`
+              ? `⭐ ${avgData.avg.toFixed(1)} / 10 (${formatCommunityRatingBand(avgData.band)})`
 
-              : "No ratings yet",
+              : "Awaiting 3 community ratings",
 
             extra: yourRating !== null ? `<div class="poster-your-rating">Your rating: ${yourRating}/10</div>` : ""
 
@@ -5152,7 +5607,7 @@ const yourRating = getYourSongRating(song.id);
 
               albumName ? `Album: ${escapeHtml(albumName)}` : "",
 
-              avgData ? `⭐ ${avgData.avg.toFixed(1)} / 10 (${avgData.count} rating${avgData.count === 1 ? "" : "s"})` : "No ratings yet"
+              avgData ? `⭐ ${avgData.avg.toFixed(1)} / 10 (${formatCommunityRatingBand(avgData.band)})` : "Awaiting 3 community ratings"
 
             ].filter(Boolean).join("<br>"),
 
@@ -5182,7 +5637,7 @@ function buildStageOneRatingsModel() {
       year: String(album.original_release_date || album.release_date || "").match(/\b\d{4}\b/)?.[0] || "",
       artworkUrl: getAlbumArtworkUrl(album),
       personal: Number(ratingRow.rating),
-      community: community ? { average: community.average ?? community.avg, count: community.count } : null
+      community: community ? { average: community.average ?? community.avg, countBand: community.countBand ?? community.band } : null
     };
   }).filter(Boolean);
   const ratedTrackIdentities = new Map();
@@ -5207,7 +5662,7 @@ function buildStageOneRatingsModel() {
       year: String(album?.original_release_date || album?.release_date || "").match(/\b\d{4}\b/)?.[0] || "",
       artworkUrl: album ? getAlbumArtworkUrl(album) : "",
       personal: rating,
-      community: community ? { average: community.average ?? community.avg, count: community.count } : null
+      community: community ? { average: community.average ?? community.avg, countBand: community.countBand ?? community.band } : null
     };
   }).filter(Boolean);
   return { authenticated: Boolean(currentUser), albums, tracks };
@@ -5566,10 +6021,10 @@ function getSearchRowArtworkUrl(row) {
 function mapLocalCatalogueSearchRows(rows) {
   const grouped = { artists: [], albums: [], songs: [] };
   (rows || []).forEach((row) => {
-    const communityCount = Number(row.community_count || 0);
-    const communityAverage = Number(row.community_average);
-    const community = communityCount > 0 && Number.isFinite(communityAverage)
-      ? { average: communityAverage, count: communityCount }
+    const communityCountBand = normaliseCommunityRatingCountBand(row.community_rating_count_band);
+    const communityAverage = Number(row.community_rounded_average);
+    const community = communityCountBand && Number.isFinite(communityAverage)
+      ? { average: communityAverage, countBand: communityCountBand }
       : null;
     const matchScore = Number(row.match_score || 0);
 
@@ -6432,9 +6887,10 @@ function buildStageOneSearchModel(query, groupedResults) {
       index,
       savedAlbumId: saved?.id || item.savedAlbumId || "",
       albumId: saved?.id || item.albumId || "",
+      communityEligible: Boolean(saved?.id || community),
       artworkUrl: item.coverUrl || (saved ? getAlbumArtworkUrl(saved) : ""),
       year: String(saved?.original_release_date || saved?.release_date || item.releaseDate || "").match(/\b\d{4}\b/)?.[0] || "",
-      community: community ? { average: community.average ?? community.avg, count: community.count } : null
+      community: community ? { average: community.average ?? community.avg, countBand: community.countBand ?? community.band } : null
     };
   });
   const songs = groupedResults.songs.map((item, index) => {
@@ -6456,12 +6912,13 @@ function buildStageOneSearchModel(query, groupedResults) {
       index,
       savedSongId: item.savedSongId || saved?.id || "",
       songId: item.songId || saved?.id || "",
+      communityEligible: Boolean(saved?.id || community),
       albumId: item.albumId || album?.id || "",
       canonicalSongId: item.canonicalSongId || saved?.canonical_song_id || "",
       albumTitle: album?.title || item.releaseTitle || "",
       artworkUrl: item.coverUrl || (album ? getAlbumArtworkUrl(album) : ""),
       year: String(album?.original_release_date || album?.release_date || item.releaseDate || "").match(/\b\d{4}\b/)?.[0] || "",
-      community: community ? { average: community.average ?? community.avg, count: community.count } : null
+      community: community ? { average: community.average ?? community.avg, countBand: community.countBand ?? community.band } : null
     };
   });
   return { query, artists, albums, songs };
@@ -7734,9 +8191,9 @@ function buildArtistTopTracksHtml(artistName) {
 
     const bAvg = getSongAverage(b.id);
 
-    const aScore = aAvg ? aAvg.avg * 100 + aAvg.count : 0;
+    const aScore = aAvg ? aAvg.avg * 100 + getCommunityRatingBandRank(aAvg.band) : 0;
 
-    const bScore = bAvg ? bAvg.avg * 100 + bAvg.count : 0;
+    const bScore = bAvg ? bAvg.avg * 100 + getCommunityRatingBandRank(bAvg.band) : 0;
 
     return bScore - aScore;
 
@@ -7770,7 +8227,7 @@ function buildArtistTopTracksHtml(artistName) {
 
             <div class="artist-track-stats">
 
-              <div>${avgData ? `⭐ ${avgData.avg.toFixed(1)} / 10` : "No ratings"}</div>
+              <div>${avgData ? `⭐ ${avgData.avg.toFixed(1)} / 10` : "Awaiting 3 community ratings"}</div>
 
               <div>${yourRating !== null ? `You: ${yourRating}/10` : "Not rated"}</div>
 
@@ -7802,7 +8259,7 @@ function buildArtistTopRatedAlbumsHtml(artistName) {
 
       const avg = getAlbumAverage(album.id);
 
-      return { ...album, avgScore: avg ? avg.avg : 0, ratingCount: avg ? avg.count : 0 };
+      return { ...album, avgScore: avg ? avg.avg : 0, ratingCountBand: avg?.band || "" };
 
     })
 
@@ -7812,7 +8269,7 @@ function buildArtistTopRatedAlbumsHtml(artistName) {
 
       if (b.avgScore !== a.avgScore) return b.avgScore - a.avgScore;
 
-      return b.ratingCount - a.ratingCount;
+      return getCommunityRatingBandRank(b.ratingCountBand) - getCommunityRatingBandRank(a.ratingCountBand);
 
     })
 
@@ -7820,7 +8277,7 @@ function buildArtistTopRatedAlbumsHtml(artistName) {
 
 
 
-  if (!rankedAlbums.length) return `<p class="small">No rated albums by this artist yet.</p>`;
+  if (!rankedAlbums.length) return `<p class="small">Awaiting 3 community ratings for this artist's albums.</p>`;
 
 
 
@@ -7830,7 +8287,7 @@ function buildArtistTopRatedAlbumsHtml(artistName) {
 
       type: "album",
 
-      meta: `⭐ ${album.avgScore.toFixed(1)} / 10 (${album.ratingCount} rating${album.ratingCount === 1 ? "" : "s"})`,
+      meta: `⭐ ${album.avgScore.toFixed(1)} / 10 (${formatCommunityRatingBand(album.ratingCountBand)})`,
 
       wrapperAttrs: `data-library-type="album" data-album-id="${album.id}"`
 
@@ -7846,27 +8303,7 @@ function buildArtistRankedTracks(savedSongs, artistData = null) {
   const sourceAlbums = artistData?.albums || (typeof allAlbums === "undefined" ? [] : allAlbums);
   const sourceSongs = artistData?.relatedSongs || (typeof allSongs === "undefined" ? savedSongs : allSongs);
   const sourceRatings = artistData?.songRatings || (typeof allSongRatings === "undefined" ? [] : allSongRatings);
-  const getAverage = (song) => {
-    if (!artistData) return getSongAverage(song.id);
-    const canonicalId = getCanonicalSongId(song);
-    let rows = canonicalId ? sourceRatings.filter((row) => row.canonical_song_id === canonicalId) : [];
-    if (!rows.length) {
-      const recordingId = getConfirmedMusicBrainzRecordingId(song);
-      const occurrenceIds = new Set(sourceSongs
-        .filter((candidate) => Number(candidate.id) === Number(song.id) ||
-          (canonicalId && getCanonicalSongId(candidate) === canonicalId) ||
-          (!canonicalId && recordingId && getConfirmedMusicBrainzRecordingId(candidate) === recordingId))
-        .map((candidate) => Number(candidate.id)));
-      const byUser = new Map();
-      sourceRatings.forEach((row) => {
-        if (occurrenceIds.has(Number(row.song_id)) && !byUser.has(row.user_id)) byUser.set(row.user_id, row);
-      });
-      rows = [...byUser.values()];
-    }
-    if (!rows.length) return null;
-    const ratings = rows.map((row) => Number(row.rating));
-    return { avg: ratings.reduce((sum, value) => sum + value, 0) / ratings.length, count: ratings.length };
-  };
+  const getAverage = (song) => getSongAverage(song.id);
   const getPersonal = (song) => {
     if (!artistData || !currentUser) return artistData ? null : getYourSongRating(song.id);
     const canonicalId = getCanonicalSongId(song);
@@ -7894,7 +8331,7 @@ function buildArtistRankedTracks(savedSongs, artistData = null) {
       albumTitle: album?.title || getAlbumNameById(song.album_id) || "",
       albumYear: String(album?.original_release_date || album?.release_date || "").slice(0, 4),
       artworkUrl: album ? getAlbumArtworkUrl(album) : "",
-      community: { average: Number(average.avg), count: Number(average.count || 0) },
+      community: { average: Number(average.avg), countBand: average.band },
       personal: getPersonal(song),
       sourceSong: song
     };
@@ -7911,7 +8348,7 @@ function buildArtistRankedTracks(savedSongs, artistData = null) {
   tracksByRatingIdentity.forEach(track => { delete track.sourceSong; });
 
   const rankedTracks = [...tracksByRatingIdentity.values()]
-    .sort((a, b) => b.community.average - a.community.average || b.community.count - a.community.count || a.albumYear.localeCompare(b.albumYear) || a.albumTitle.localeCompare(b.albumTitle) || a.title.localeCompare(b.title));
+    .sort((a, b) => b.community.average - a.community.average || getCommunityRatingBandRank(b.community.countBand) - getCommunityRatingBandRank(a.community.countBand) || a.albumYear.localeCompare(b.albumYear) || a.albumTitle.localeCompare(b.albumTitle) || a.title.localeCompare(b.title));
 
   let priorDisplayedScore = null;
   let priorRank = 0;
@@ -7926,13 +8363,7 @@ function buildArtistRankedTracks(savedSongs, artistData = null) {
 
 function buildStageOneArtistModel({ artistName, artistDetail, artistItem, imageUrl, imageMeta = null, albums, savedSongs, artistData = null, catalogueLoadFailed = false }) {
   const albumRatings = artistData?.albumRatings || (typeof allAlbumRatings === "undefined" ? [] : allAlbumRatings);
-  const getArtistAlbumAverage = (albumId) => {
-    if (!artistData) return getAlbumAverage(albumId);
-    const rows = albumRatings.filter((row) => Number(row.album_id) === Number(albumId));
-    if (!rows.length) return null;
-    const values = rows.map((row) => Number(row.rating));
-    return { avg: values.reduce((sum, value) => sum + value, 0) / values.length, count: values.length };
-  };
+  const getArtistAlbumAverage = (albumId) => getAlbumAverage(albumId);
   const getArtistPersonalAlbumRating = (albumId) => {
     if (!artistData) return getYourAlbumRating(albumId);
     if (!currentUser) return null;
@@ -7952,14 +8383,14 @@ function buildStageOneArtistModel({ artistName, artistDetail, artistItem, imageU
       artist: album.artist || artistName,
       releaseGroupId: album.releaseGroupId || album.release_group_id || "",
       canExclude: Boolean(isAdmin && !albumId && (album.releaseGroupId || album.release_group_id)),
-      community: average ? { average: Number(average.avg), count: Number(average.count || 0) } : null,
+      community: average ? { average: Number(average.avg), countBand: average.band } : null,
       personal: albumId ? getArtistPersonalAlbumRating(albumId) : null
     };
   });
 
   const rankedAlbums = normalizedAlbums
     .filter((album) => album.community)
-    .sort((a, b) => b.community.average - a.community.average || b.community.count - a.community.count || String(a.releaseDate || "9999").localeCompare(String(b.releaseDate || "9999")) || a.title.localeCompare(b.title));
+    .sort((a, b) => b.community.average - a.community.average || getCommunityRatingBandRank(b.community.countBand) - getCommunityRatingBandRank(a.community.countBand) || String(a.releaseDate || "9999").localeCompare(String(b.releaseDate || "9999")) || a.title.localeCompare(b.title));
 
   const rankedTracks = buildArtistRankedTracks(savedSongs, artistData);
 
@@ -7992,8 +8423,9 @@ function buildStageOneArtistModel({ artistName, artistDetail, artistItem, imageU
   };
 }
 
-async function renderStageOneArtist(model, sourceAlbums) {
+async function renderStageOneArtist(model, sourceAlbums, isRenderCurrent = () => true) {
   if (!window.BOMArtistUI) await new Promise((resolve) => window.setTimeout(resolve, 0));
+  if (!isRenderCurrent()) return false;
   if (!window.BOMArtistUI) throw new Error("Artist presentation did not load");
   selectedItemDetail.innerHTML = window.BOMArtistUI.render(model);
   selectedItemDetail.dataset.artistAlbums = JSON.stringify(sourceAlbums);
@@ -8001,6 +8433,7 @@ async function renderStageOneArtist(model, sourceAlbums) {
   window.BOMArtistUI.renderTracks();
   performance.mark?.("bom-artist-useful-content");
   updateStickyPlayer(selectedItem);
+  return true;
 }
 
 let artistRenderGeneration = 0;
@@ -8066,11 +8499,25 @@ function buildArtistAlbumSelection(artistAlbum, fallbackArtist = "") {
   };
 }
 
-async function renderArtistDetail(artistItem, artistData = null) {
+async function renderArtistDetail(
+  artistItem,
+  artistData = null,
+  {
+    sessionSnapshot = capturePrivateSession(),
+    parentRenderGeneration = renderSelectedItem.generation || 0
+  } = {}
+) {
 
   if (!artistItem) return;
 
   const renderGeneration = ++artistRenderGeneration;
+  const isRenderCurrent = () =>
+    isPrivateSessionCurrent(sessionSnapshot) &&
+    renderGeneration === artistRenderGeneration &&
+    parentRenderGeneration === (renderSelectedItem.generation || 0) &&
+    selectedItem === artistItem;
+
+  if (!isRenderCurrent()) return false;
 
   const artistName =
     artistItem.name ||
@@ -8079,6 +8526,7 @@ async function renderArtistDetail(artistItem, artistData = null) {
 
   if (isStageOnePresentation()) {
     if (!window.BOMArtistUI) await new Promise((resolve) => window.setTimeout(resolve, 0));
+    if (!isRenderCurrent()) return false;
     if (window.BOMArtistUI) selectedItemDetail.innerHTML = window.BOMArtistUI.renderLoading(artistName, buildSelectedBackButton());
   }
 
@@ -8104,7 +8552,7 @@ async function renderArtistDetail(artistItem, artistData = null) {
       savedAlbumId: album.id,
       localAlbumId: album.id
     })).sort((a, b) => String(a.releaseDate || "9999-99-99").localeCompare(String(b.releaseDate || "9999-99-99")) || String(a.title).localeCompare(String(b.title)));
-    await renderStageOneArtist(buildStageOneArtistModel({
+    const rendered = await renderStageOneArtist(buildStageOneArtistModel({
       artistName,
       artistDetail: null,
       artistItem,
@@ -8112,7 +8560,8 @@ async function renderArtistDetail(artistItem, artistData = null) {
       albums: localAlbums,
       savedSongs,
       artistData
-    }), localAlbums);
+    }), localAlbums, isRenderCurrent);
+    if (!rendered || !isRenderCurrent()) return false;
   }
 
   const preferredArtistMusicBrainzId =
@@ -8121,15 +8570,19 @@ async function renderArtistDetail(artistItem, artistData = null) {
     artistData?.artistId ||
     getSelectedArtistIdFallback(artistName) ||
     await resolveArtistIdByName(artistName);
+  if (!isRenderCurrent()) return false;
 
   const manualArtistHero = await loadManualArtistHero(artistName);
+  if (!isRenderCurrent()) return false;
 
   // Resolve the image identity before the discography makes further
   // MusicBrainz requests. This keeps URL relationships off the rate-limit tail.
   if (preferredArtistMusicBrainzId && !manualArtistHero) await new Promise((resolve) => window.setTimeout(resolve, 1100));
+  if (!isRenderCurrent()) return false;
   let imageIdentity = manualArtistHero
     ? { artistId: preferredArtistMusicBrainzId, detail: preferredArtistMusicBrainzId ? await fetchArtistDetail(preferredArtistMusicBrainzId) : null }
     : await resolveArtistIdentityForImage(artistName, preferredArtistMusicBrainzId);
+  if (!isRenderCurrent()) return false;
 
   const completeDiscography =
     await fetchMostCompleteArtistDiscography({
@@ -8145,6 +8598,7 @@ async function renderArtistDetail(artistItem, artistData = null) {
           0
         )
     });
+  if (!isRenderCurrent()) return false;
 
   const artistMusicBrainzId =
     completeDiscography.artistId ||
@@ -8155,7 +8609,9 @@ async function renderArtistDetail(artistItem, artistData = null) {
   // placeholder so direct Artist links remain resilient without guessing.
   if (!manualArtistHero && !imageIdentity.detail && artistMusicBrainzId) {
     await new Promise((resolve) => window.setTimeout(resolve, 1100));
+    if (!isRenderCurrent()) return false;
     imageIdentity = await resolveArtistIdentityForImage(artistName, artistMusicBrainzId);
+    if (!isRenderCurrent()) return false;
   }
 
   const remoteAlbums =
@@ -8195,6 +8651,7 @@ async function renderArtistDetail(artistItem, artistData = null) {
     manualArtistHero,
     () => fetchArtistImagePremium(artistName, imageIdentity.artistId || artistMusicBrainzId, artistDetail)
   );
+  if (!isRenderCurrent()) return false;
   const premiumArtistImage = artistImageResult?.url || "";
 
   const cachedArtistImage = "";
@@ -8242,10 +8699,10 @@ async function renderArtistDetail(artistItem, artistData = null) {
       .map((tag) => tag.name)
       .filter(Boolean);
 
-  if (renderGeneration !== artistRenderGeneration || selectedItem !== artistItem) return;
+  if (!isRenderCurrent()) return false;
 
   if (isStageOnePresentation()) {
-    await renderStageOneArtist(buildStageOneArtistModel({
+    const rendered = await renderStageOneArtist(buildStageOneArtistModel({
       artistName,
       artistDetail,
       artistItem,
@@ -8259,8 +8716,8 @@ async function renderArtistDetail(artistItem, artistData = null) {
       savedSongs,
       artistData,
       catalogueLoadFailed: completeDiscography.catalogueLoadFailed
-    }), displayAlbums);
-    return;
+    }), displayAlbums, isRenderCurrent);
+    return rendered && isRenderCurrent();
   }
 
   selectedItemDetail.innerHTML = `
@@ -8626,7 +9083,7 @@ function buildStageOneAlbumTrackModels(detail, savedAlbumId) {
     const number = Number(savedSong?.track_position || albumPosition || fallbackNumber) || fallbackNumber;
     const externalId = savedSong?.external_id || track?.recording?.id || "";
     const averageData = savedSong ? getSongAverage(savedSong.id) : null;
-    const community = averageData ? { average: Number(averageData.avg), count: Number(averageData.count || 0) } : null;
+    const community = averageData ? { average: Number(averageData.avg), countBand: averageData.band } : null;
     const personal = savedSong ? getYourSongRating(savedSong.id) : null;
     if (savedSong?.id) seenSongIds.add(Number(savedSong.id));
     if (savedSong?.external_id) seenExternalIds.add(String(savedSong.external_id));
@@ -8703,7 +9160,7 @@ function buildStageOneAlbumModel({ album, detail, albumId, artworkUrl, artist, c
     releaseDatePrecision: album?.release_date_precision || album?.releaseDatePrecision || releaseDateSource,
     trackCount: tracks.length,
     durationMs: knownDurations.length === tracks.length && tracks.length ? knownDurations.reduce((sum, value) => sum + value, 0) : null,
-    community: community ? { average: Number(community.avg), count: Number(community.count || 0) } : null,
+    community: community ? { average: Number(community.avg), countBand: community.band } : null,
     personal,
     tracks,
     backControlHtml: buildSelectedBackButton(),
@@ -8792,15 +9249,18 @@ async function fetchAlbumRecommendationCandidates() {
 async function loadAlbumRecommendations(albumId) {
   const id = Number(albumId);
   if (!currentUser || !Number.isSafeInteger(id) || id <= 0) return { authenticated: Boolean(currentUser), albums: [] };
+  const sessionSnapshot = capturePrivateSession();
   if (albumRecommendationLoads.has(id)) return albumRecommendationLoads.get(id);
   const load = (async () => {
     const currentAlbum = allAlbums.find((album) => Number(album.id) === id) || (await fetchSelectedAlbumRow({ albumId: id }));
     if (!currentAlbum) return { authenticated: true, heading: "Discover something similar", albums: [] };
+    assertPrivateSessionCurrent(sessionSnapshot);
     const [candidates, ratingResult] = await Promise.all([
       fetchAlbumRecommendationCandidates(),
-      supabaseClient.from("ratings").select("album_id,rating").eq("user_id", currentUser.id)
+      supabaseClient.from("ratings").select("album_id,rating").eq("user_id", sessionSnapshot.userId)
     ]);
     if (ratingResult.error) throw ratingResult.error;
+    assertPrivateSessionCurrent(sessionSnapshot);
     const userRatings = ratingResult.data || [];
     const ratedAlbumIds = new Set(userRatings.map((row) => Number(row.album_id)));
     const currentRating = userRatings.find((row) => Number(row.album_id) === id)?.rating;
@@ -8814,7 +9274,9 @@ async function loadAlbumRecommendations(albumId) {
     };
   })();
   albumRecommendationLoads.set(id, load);
-  try { return await load; } finally { albumRecommendationLoads.delete(id); }
+  try { return await load; } finally {
+    if (albumRecommendationLoads.get(id) === load) albumRecommendationLoads.delete(id);
+  }
 }
 
 function hydrateStageOneAlbumRecommendations(albumId) {
@@ -8823,8 +9285,10 @@ function hydrateStageOneAlbumRecommendations(albumId) {
   const hydrate = async () => {
     try {
       const model = await loadAlbumRecommendations(albumId);
+      if (!model) return;
       if (document.querySelector("[data-bom-album-id]")?.dataset.bomAlbumId === String(albumId)) window.BOMAlbumUI.renderRecommendations(model);
     } catch (error) {
+      if (isStalePrivateSessionError(error)) return;
       console.warn("Album recommendations unavailable", error?.message || error);
       if (document.querySelector("[data-bom-album-id]")?.dataset.bomAlbumId === String(albumId)) window.BOMAlbumUI.renderRecommendations({ authenticated: true, heading: "Discover something similar", albums: [] });
     }
@@ -9001,7 +9465,7 @@ function buildTrackListHtml(detail, savedAlbumId) {
         </div>
 
         <div class="track-col-average">
-          ${avgData ? `⭐ ${avgData.avg.toFixed(1)} / 10` : "No ratings"}
+          ${avgData ? `⭐ ${avgData.avg.toFixed(1)} / 10` : savedSong?.id ? "Awaiting 3 community ratings" : "Community rating unavailable"}
         </div>
 
         <div class="track-col-your-rating ${yourRating !== null ? "has-rating" : ""}">
@@ -9204,7 +9668,7 @@ async function loadAlbumReviews(albumId, { throwOnError = false } = {}) {
 
   if (userIds.length) {
     const { data: profiles, error: profilesError } = await supabaseClient
-      .from("profiles")
+      .from("public_member_profiles")
       .select("id, handle, member_number")
       .in("id", userIds);
 
@@ -11719,6 +12183,7 @@ async function renderSelectedItem() {
 
   const renderGeneration = (renderSelectedItem.generation || 0) + 1;
   renderSelectedItem.generation = renderGeneration;
+  const sessionSnapshot = capturePrivateSession();
   spotifyAlbumRenderRequestGeneration += 1;
   disposeSpotifyAlbumPlayer();
   const requestedItem = selectedItem;
@@ -11738,7 +12203,11 @@ async function renderSelectedItem() {
   } else if (selectedItem.type === "artist") {
     artistData = await loadArtistDetailData(selectedItem);
   }
-  if (selectedItem !== requestedItem || renderSelectedItem.generation !== renderGeneration) return;
+  if (
+    !isPrivateSessionCurrent(sessionSnapshot) ||
+    selectedItem !== requestedItem ||
+    renderSelectedItem.generation !== renderGeneration
+  ) return;
 
   updateStickyPlayer(selectedItem);
 
@@ -11746,7 +12215,10 @@ async function renderSelectedItem() {
 
   if (selectedItem.type === "artist") {
 
-    await renderArtistDetail(selectedItem, artistData);
+    await renderArtistDetail(selectedItem, artistData, {
+      sessionSnapshot,
+      parentRenderGeneration: renderGeneration
+    });
 
     return;
 
@@ -11832,9 +12304,9 @@ const yourRating = song.id ? getYourSongRating(song.id) : null;
               : `<strong>${escapeHtml(albumTitle)}</strong>`}
           </div>
           <div class="bom-v1-album-ratings">
-            <div><span>Community</span><div class="bom-v1-album-community">${avgData?.count
-              ? `<strong>${avgData.avg.toFixed(1)}</strong><span>/ 10</span><small>${avgData.count} rating${avgData.count === 1 ? "" : "s"}</small>`
-              : `<span class="bom-v1-rating-empty">Not rated</span>`}</div></div>
+            <div><span>Community</span><div class="bom-v1-album-community">${avgData?.band
+              ? `<strong>${avgData.avg.toFixed(1)}</strong><span>/ 10</span><small>${formatCommunityRatingBand(avgData.band)}</small>`
+              : `<span class="bom-v1-rating-empty">${song.id ? "Awaiting 3 community ratings" : "Community rating unavailable"}</span>`}</div></div>
             <div><span>Your track rating</span><div class="bom-v1-album-personal">${buildCompactTrackRatingControl(song.id || selectedItem.savedSongId, yourRating) || "Not rated"}</div></div>
           </div>
           <div class="bom-v1-album-actions">${buildMusicProviderPanel({ type: "song", title: trackTitle, artist: trackArtist, album: albumTitle })}</div>
@@ -11860,7 +12332,7 @@ const yourRating = song.id ? getYourSongRating(song.id) : null;
             const isCurrentTrack = Number(albumTrack.id) === Number(song.id || songId);
             const albumTrackAverage = getSongAverage(albumTrack.id);
             const albumTrackRating = getYourSongRating(albumTrack.id);
-            const rowContents = `<span class="bom-v1-track-album-number">${escapeHtml(albumTrack.track_position || index + 1)}</span><span class="bom-v1-track-album-title"><strong>${escapeHtml(albumTrack.title)}</strong>${isCurrentTrack ? `<small>Now viewing</small>` : ""}</span><span class="bom-v1-track-album-community">${albumTrackAverage?.count ? `${Number(albumTrackAverage.avg).toFixed(1)} <small>(${albumTrackAverage.count})</small>` : "—"}</span><span class="bom-v1-track-album-personal">${albumTrackRating !== null ? `${Number(albumTrackRating)}/10` : "—"}</span>`;
+            const rowContents = `<span class="bom-v1-track-album-number">${escapeHtml(albumTrack.track_position || index + 1)}</span><span class="bom-v1-track-album-title"><strong>${escapeHtml(albumTrack.title)}</strong>${isCurrentTrack ? `<small>Now viewing</small>` : ""}</span><span class="bom-v1-track-album-community">${albumTrackAverage?.band ? `${Number(albumTrackAverage.avg).toFixed(1)} <small>(${escapeHtml(albumTrackAverage.band)})</small>` : "Awaiting 3 ratings"}</span><span class="bom-v1-track-album-personal">${albumTrackRating !== null ? `${Number(albumTrackRating)}/10` : "—"}</span>`;
             return isCurrentTrack
               ? `<div class="bom-v1-track-album-row is-current" role="listitem" aria-current="true">${rowContents}</div>`
               : `<button type="button" class="bom-v1-track-album-row" role="listitem" data-library-type="song" data-song-id="${albumTrack.id}" aria-label="Open ${escapeHtml(albumTrack.title)}">${rowContents}</button>`;
@@ -12080,7 +12552,7 @@ const yourRating = song.id ? getYourSongRating(song.id) : null;
                   ${
                     avg
                       ? `⭐ ${avg.avg.toFixed(1)} / 10`
-                      : "No ratings yet"
+                      : "Awaiting 3 community ratings"
                   }
                   ${
                     albumReviews.length
@@ -12120,8 +12592,8 @@ const yourRating = song.id ? getYourSongRating(song.id) : null;
                   <div class="detail-meta-value">
                     ${
                       avg
-                        ? `⭐ ${avg.avg.toFixed(1)} / 10 (${avg.count} rating${avg.count === 1 ? "" : "s"})`
-                        : "No ratings yet"
+                        ? `⭐ ${avg.avg.toFixed(1)} / 10 (${formatCommunityRatingBand(avg.band)})`
+                        : "Awaiting 3 community ratings"
                     }
                   </div>
 
@@ -12419,7 +12891,7 @@ const trackListHtml = isStageOnePresentation() ? "" : buildTrackListHtml(detail,
 			  
 			  <div class="album-activity-line">
 
-  ${refreshedAvg ? `⭐ ${refreshedAvg.avg.toFixed(1)} / 10` : "No ratings yet"}
+  ${refreshedAvg ? `⭐ ${refreshedAvg.avg.toFixed(1)} / 10` : albumId ? "Awaiting 3 community ratings" : "Community rating unavailable"}
 
   ${albumReviewCount ? ` · 📝 ${albumReviewCount} review${albumReviewCount === 1 ? "" : "s"}` : " · No reviews yet"}
 
@@ -12439,7 +12911,7 @@ const trackListHtml = isStageOnePresentation() ? "" : buildTrackListHtml(detail,
 
                 <div class="detail-meta-label">Average rating</div>
 
-                <div class="detail-meta-value">${refreshedAvg ? `⭐ ${refreshedAvg.avg.toFixed(1)} / 10 (${refreshedAvg.count} rating${refreshedAvg.count === 1 ? "" : "s"})` : "No ratings yet"}</div>
+                <div class="detail-meta-value">${refreshedAvg ? `⭐ ${refreshedAvg.avg.toFixed(1)} / 10 (${formatCommunityRatingBand(refreshedAvg.band)})` : albumId ? "Awaiting 3 community ratings" : "Community rating unavailable"}</div>
 
                 <div class="detail-meta-label">Your rating</div>
 
@@ -12643,7 +13115,7 @@ ${renderArtistCreditLinks(song.artist || selectedItem.artist || "Unknown artist"
 
               <div class="detail-meta-label">Average rating</div>
 
-              <div class="detail-meta-value">${avgData ? `⭐ ${avgData.avg.toFixed(1)} / 10 (${avgData.count} rating${avgData.count === 1 ? "" : "s"})` : "No ratings yet"}</div>
+              <div class="detail-meta-value">${avgData ? `⭐ ${avgData.avg.toFixed(1)} / 10 (${formatCommunityRatingBand(avgData.band)})` : savedSong ? "Awaiting 3 community ratings" : "Community rating unavailable"}</div>
 
               <div class="detail-meta-label">Your rating</div>
 
@@ -13623,13 +14095,17 @@ async function listenToQuickRateTrack({ song, album, target, button }) {
   }
 }
 
-async function fetchQuickRateRows(table, columns, userId) {
+async function fetchQuickRateRows(table, columns, userId, sessionSnapshot = capturePrivateSession(userId)) {
+  const ownerOnlyTable = table === "ratings" || table === "song_ratings";
+  if (ownerOnlyTable && !userId) return [];
+  if (ownerOnlyTable) assertPrivateSessionCurrent(sessionSnapshot);
   const rows = [];
   for (let offset = 0; ; offset += 1000) {
     let query = supabaseClient.from(table).select(columns).order("id", { ascending: true });
-    if (userId) query = query.eq("user_id", userId);
+    if (ownerOnlyTable) query = query.eq("user_id", userId);
     const { data, error } = await query.range(offset, offset + 999);
     if (error) throw error;
+    if (ownerOnlyTable) assertPrivateSessionCurrent(sessionSnapshot);
     rows.push(...(data || []));
     if (!data || data.length < 1000) return rows;
   }
@@ -13706,8 +14182,8 @@ function mapQuickRateYearProjection(payload, userId) {
     external_id: row.song_external_id,
     canonical_song_id: row.canonical_song_id,
     spotify_track_id: row.spotify_track_id,
-    community_average: row.community_average,
-    community_rating_count: Number(row.community_rating_count || 0),
+    community_rounded_average: row.community_rounded_average,
+    community_rating_count_band: normaliseCommunityRatingCountBand(row.community_rating_count_band),
     weighted_score: row.weighted_score,
     is_deleted: false
   }));
@@ -13746,6 +14222,8 @@ function mapQuickRateYearProjection(payload, userId) {
 }
 
 async function loadQuickRateYearData(collection, year, userId) {
+  const sessionSnapshot = capturePrivateSession(userId);
+  assertPrivateSessionCurrent(sessionSnapshot);
   const requestedYear = Number(year) || 0;
   const key = `${userId}:${collection}:${requestedYear || "latest"}`;
   if (quickRateYearCache.has(key)) {
@@ -13760,13 +14238,14 @@ async function loadQuickRateYearData(collection, year, userId) {
         p_chart_year: requestedYear || null
       });
       if (error) throw error;
+      assertPrivateSessionCurrent(sessionSnapshot);
       return mapQuickRateYearProjection(data, userId);
     }
     const selectedYear = getValidQuickRateYear(Object.keys(QUICK_RATE_UK_SINGLES).map(Number), requestedYear);
     const entries = QUICK_RATE_UK_SINGLES[selectedYear] || [];
     const [songs, ratings] = await Promise.all([
       fetchRowsInChunks("songs", "title", entries.map(entry => entry.title), "id,title,artist,album_id,external_source,external_id,canonical_song_id,is_deleted,spotify_track_id"),
-      fetchQuickRateRows("song_ratings", "id,user_id,song_id,canonical_song_id,rating", userId)
+      fetchQuickRateRows("song_ratings", "id,user_id,song_id,canonical_song_id,rating", userId, sessionSnapshot)
     ]);
     const visibleSongs = songs.filter(song => !song.is_deleted);
     const [albums, canonicalRecordings] = await Promise.all([
@@ -13784,11 +14263,14 @@ async function loadQuickRateYearData(collection, year, userId) {
     try {
       result = await request;
     } catch (error) {
+      if (isStalePrivateSessionError(error)) throw error;
       if (cacheGeneration !== quickRateYearCacheGeneration) {
+        assertPrivateSessionCurrent(sessionSnapshot);
         return loadQuickRateYearData(collection, requestedYear, userId);
       }
       throw error;
     }
+    assertPrivateSessionCurrent(sessionSnapshot);
     if (cacheGeneration !== quickRateYearCacheGeneration) {
       return loadQuickRateYearData(collection, requestedYear, userId);
     }
@@ -13804,6 +14286,8 @@ async function loadQuickRateYearData(collection, year, userId) {
 }
 
 async function loadQuickRateCore(userId) {
+  const sessionSnapshot = capturePrivateSession(userId);
+  assertPrivateSessionCurrent(sessionSnapshot);
   if (quickRateCoreCache?.userId === userId) {
     return { ...quickRateCoreCache, ratings: allSongRatings.filter(row => row.user_id === userId) };
   }
@@ -13811,9 +14295,10 @@ async function loadQuickRateCore(userId) {
   const promise = Promise.all([
     fetchQuickRateRows("songs", "id,title,artist,album_id,external_source,external_id,canonical_song_id,is_deleted,spotify_track_id"),
     fetchQuickRateRows("canonical_recordings", "id,title,artist,preferred_spotify_track_id"),
-    fetchQuickRateRows("song_ratings", "id,user_id,song_id,canonical_song_id,rating", userId),
+    fetchQuickRateRows("song_ratings", "id,user_id,song_id,canonical_song_id,rating", userId, sessionSnapshot),
     fetchQuickRateRows("quick_rate_collection_tracks", "*")
   ]).then(([songs, canonicalRecordings, ratings, importedEntries]) => {
+    assertPrivateSessionCurrent(sessionSnapshot);
     quickRateCoreCache = { userId, songs, canonicalRecordings, ratings, importedEntries };
     return quickRateCoreCache;
   });
@@ -14000,19 +14485,19 @@ async function openQuickRate(restoredState = null, { collectionHistoryOwned = fa
           ${discoveryListen}
           <div class="bom-quick-spotify hidden" data-quick-player></div>
         </div>` : "";
-        const communityCount = Number(entry.community_rating_count || song?.community_rating_count || 0);
-        const communityAverage = Number(entry.community_average ?? song?.community_average);
+        const communityCountBand = normaliseCommunityRatingCountBand(entry.community_rating_count_band || song?.community_rating_count_band);
+        const communityAverage = Number(entry.community_rounded_average ?? song?.community_rounded_average);
         const startsCommunitySection = isBomTracks && entryIndex === 0;
-        const startsUnratedSection = isBomTracks && communityCount === 0 && (entryIndex === 0 || Number(visibleEntries[entryIndex - 1]?.community_rating_count || 0) > 0);
+        const startsUnratedSection = isBomTracks && !communityCountBand && (entryIndex === 0 || Boolean(visibleEntries[entryIndex - 1]?.community_rating_count_band));
         const sectionHeading = startsUnratedSection
-          ? `<h3 class="bom-v1-quick-section-title">Not Yet Rated <span>Be the first to rate these tracks</span></h3>`
+          ? `<h3 class="bom-v1-quick-section-title">Awaiting 3 Ratings <span>Community scores start at 3 members</span></h3>`
           : startsCommunitySection
-            ? `<h3 class="bom-v1-quick-section-title">Community ranking <span>Weighted by rating count</span></h3>`
+            ? `<h3 class="bom-v1-quick-section-title">Community ranking <span>Using rounded scores and rating-count bands</span></h3>`
             : "";
         const communityMeta = isBomTracks
-          ? communityCount > 0 && Number.isFinite(communityAverage)
-            ? `<small class="bom-v1-quick-community">Community ${communityAverage.toFixed(1)} · ${communityCount} rating${communityCount === 1 ? "" : "s"}</small>`
-            : `<small class="bom-v1-quick-community">No community ratings yet</small>`
+          ? communityCountBand && Number.isFinite(communityAverage)
+            ? `<small class="bom-v1-quick-community">Community ${communityAverage.toFixed(1)} / 10 · ${escapeHtml(formatCommunityRatingBand(communityCountBand))}</small>`
+            : `<small class="bom-v1-quick-community">Awaiting 3 community ratings</small>`
           : "";
         return `${sectionHeading}<article class="bom-v1-quick-row${expanded ? " is-expanded" : ""}" data-quick-entry="${entryIndex}" data-quick-identity="${escapeHtml(identity)}" tabindex="-1">
           <span class="bom-v1-quick-index">${yearEntries.indexOf(entry) + 1}</span>
@@ -14316,6 +14801,8 @@ async function saveAlbumRating(albumId, ratingValue = null) {
 
   }
 
+  const sessionSnapshot = capturePrivateSession();
+
 
 
   const input = document.getElementById(`album-rating-${albumId}`);
@@ -14342,7 +14829,7 @@ async function saveAlbumRating(albumId, ratingValue = null) {
 
     .upsert(
 
-      [{ user_id: currentUser.id, album_id: Number(albumId), rating }],
+      [{ user_id: sessionSnapshot.userId, album_id: Number(albumId), rating }],
 
       { onConflict: "user_id,album_id" }
 
@@ -14357,6 +14844,8 @@ async function saveAlbumRating(albumId, ratingValue = null) {
     return;
 
   }
+
+  if (!isPrivateSessionCurrent(sessionSnapshot)) return false;
 
 
 
@@ -14379,17 +14868,20 @@ async function deleteAlbumRating(albumId) {
     setMessage(globalSearchMessage, "You must be logged in first.");
     return;
   }
+  const sessionSnapshot = capturePrivateSession();
 
   const { error } = await supabaseClient
     .from("ratings")
     .delete()
-    .eq("user_id", currentUser.id)
+    .eq("user_id", sessionSnapshot.userId)
     .eq("album_id", Number(albumId));
 
   if (error) {
     setMessage(globalSearchMessage, error.message);
     return;
   }
+
+  if (!isPrivateSessionCurrent(sessionSnapshot)) return false;
 
   removeLocalAlbumRating(albumId);
   updateStageOneAlbumRatingUi(albumId);
@@ -14409,6 +14901,7 @@ async function saveTrackRating(songId, ratingValue = null) {
     );
     return;
   }
+  const sessionSnapshot = capturePrivateSession();
 
   const input =
     document.getElementById(
@@ -14450,9 +14943,9 @@ async function saveTrackRating(songId, ratingValue = null) {
   const ratingSongIds = getSongRatingOccurrenceIds(selectedSong.id);
   const canonicalSongId = getCanonicalSongId(selectedSong);
   const ratingRows = canonicalSongId
-    ? [{ user_id: currentUser.id, song_id: null, canonical_song_id: canonicalSongId, rating }]
+    ? [{ user_id: sessionSnapshot.userId, song_id: null, canonical_song_id: canonicalSongId, rating }]
     : ratingSongIds.map((ratingSongId) => ({
-      user_id: currentUser.id,
+      user_id: sessionSnapshot.userId,
       song_id: ratingSongId,
       rating
     }));
@@ -14471,6 +14964,8 @@ async function saveTrackRating(songId, ratingValue = null) {
     return;
   }
 
+  if (!isPrivateSessionCurrent(sessionSnapshot)) return false;
+
   if (canonicalSongId) upsertLocalSongRating(null, rating, canonicalSongId);
   ratingSongIds.forEach((ratingSongId) => {
     if (!canonicalSongId) upsertLocalSongRating(ratingSongId, rating);
@@ -14484,13 +14979,13 @@ async function saveTrackRating(songId, ratingValue = null) {
   void supabaseClient
     .from("song_ratings")
     .select("*")
-    .eq("user_id", currentUser.id)
+    .eq("user_id", sessionSnapshot.userId)
     .then(({ data, error }) => {
-      if (!error && Array.isArray(data)) {
+      if (!error && Array.isArray(data) && isPrivateSessionCurrent(sessionSnapshot)) {
         const otherUsersRows =
           allSongRatings.filter(
             (row) =>
-              row.user_id !== currentUser.id
+              row.user_id !== sessionSnapshot.userId
           );
 
         allSongRatings = [
@@ -14544,8 +15039,9 @@ async function saveTrackRating(songId, ratingValue = null) {
 
 async function saveCanonicalRecordingRating(canonicalSongId, rating) {
   if (!currentUser || !canonicalSongId || !Number.isFinite(Number(rating)) || rating < 0 || rating > 10) return false;
+  const sessionSnapshot = capturePrivateSession();
   const { error } = await supabaseClient.from("song_ratings").upsert([{
-    user_id: currentUser.id,
+    user_id: sessionSnapshot.userId,
     song_id: null,
     canonical_song_id: canonicalSongId,
     rating: Number(rating)
@@ -14554,6 +15050,7 @@ async function saveCanonicalRecordingRating(canonicalSongId, rating) {
     setMessage(globalSearchMessage, error.message);
     return false;
   }
+  if (!isPrivateSessionCurrent(sessionSnapshot)) return false;
   upsertLocalSongRating(null, Number(rating), canonicalSongId);
   getSongRatingOccurrenceIdsForCanonical(canonicalSongId).forEach(updateTrackRowUi);
   renderLibrary();
@@ -14566,14 +15063,17 @@ function getSongRatingOccurrenceIdsForCanonical(canonicalSongId) {
 
 async function deleteCanonicalRecordingRating(canonicalSongId) {
   if (!currentUser || !canonicalSongId) return false;
+  const sessionSnapshot = capturePrivateSession();
   const occurrenceIds = getSongRatingOccurrenceIdsForCanonical(canonicalSongId);
   const { error } = await supabaseClient.from("song_ratings").delete()
-    .eq("user_id", currentUser.id).eq("canonical_song_id", canonicalSongId);
+    .eq("user_id", sessionSnapshot.userId).eq("canonical_song_id", canonicalSongId);
   if (error) return false;
+  if (!isPrivateSessionCurrent(sessionSnapshot)) return false;
   if (occurrenceIds.length) {
     const legacy = await supabaseClient.from("song_ratings").delete()
-      .eq("user_id", currentUser.id).in("song_id", occurrenceIds);
+      .eq("user_id", sessionSnapshot.userId).in("song_id", occurrenceIds);
     if (legacy.error) return false;
+    if (!isPrivateSessionCurrent(sessionSnapshot)) return false;
   }
   removeLocalCanonicalRating(canonicalSongId);
   occurrenceIds.forEach(updateTrackRowUi);
@@ -14591,6 +15091,8 @@ async function deleteTrackRating(songId) {
 
   }
 
+  const sessionSnapshot = capturePrivateSession();
+
 
 
   const selectedSong = allSongs.find(song => Number(song.id) === Number(songId));
@@ -14602,7 +15104,7 @@ async function deleteTrackRating(songId) {
 
     .delete()
 
-    .eq("user_id", currentUser.id);
+    .eq("user_id", sessionSnapshot.userId);
   const { error } = canonicalSongId
     ? await query.eq("canonical_song_id", canonicalSongId)
     : await query.in("song_id", ratingSongIds);
@@ -14617,15 +15119,18 @@ async function deleteTrackRating(songId) {
 
   }
 
+  if (!isPrivateSessionCurrent(sessionSnapshot)) return false;
+
 
 
   if (canonicalSongId) {
     const legacyDelete = await supabaseClient.from("song_ratings").delete()
-      .eq("user_id", currentUser.id).in("song_id", ratingSongIds);
+      .eq("user_id", sessionSnapshot.userId).in("song_id", ratingSongIds);
     if (legacyDelete.error) {
       setMessage(globalSearchMessage, legacyDelete.error.message);
       return false;
     }
+    if (!isPrivateSessionCurrent(sessionSnapshot)) return false;
     removeLocalCanonicalRating(canonicalSongId);
   }
   ratingSongIds.forEach((ratingSongId) => {
@@ -14694,16 +15199,16 @@ window.handleStarOptionClick = async function (event, button) {
 
 
 function getAlbumRatingCount(albumId) {
-
-  return allAlbumRatings.filter((row) => Number(row.album_id) === Number(albumId)).length;
+  if (isAdmin) return adminAlbumRatingCountsById.get(Number(albumId)) || 0;
+  return 0;
 
 }
 
 
 
 function getSongRatingCount(songId) {
-
-  return allSongRatings.filter((row) => Number(row.song_id) === Number(songId)).length;
+  if (isAdmin) return adminSongRatingCountsById.get(Number(songId)) || 0;
+  return 0;
 
 }
 
@@ -14876,9 +15381,9 @@ function renderAdminDashboard() {
 
       <div class="admin-stat-card"><div class="admin-stat-number">${allSongs.length}</div><div>Songs</div></div>
 
-      <div class="admin-stat-card"><div class="admin-stat-number">${allAlbumRatings.length}</div><div>Album ratings</div></div>
+      <div class="admin-stat-card"><div class="admin-stat-number">${[...adminAlbumRatingCountsById.values()].reduce((sum, count) => sum + count, 0)}</div><div>Album ratings</div></div>
 
-      <div class="admin-stat-card"><div class="admin-stat-number">${allSongRatings.length}</div><div>Track ratings</div></div>
+      <div class="admin-stat-card"><div class="admin-stat-number">${[...adminSongRatingCountsById.values()].reduce((sum, count) => sum + count, 0)}</div><div>Track ratings</div></div>
 
     </div>
 
@@ -14985,6 +15490,8 @@ if (window.BOM_DISABLE_OPTIONAL_EDGE_ADMIN_TOOLS !== true) {
 }
 
 async function loadAdminStats() {
+  if (!currentUser || !isAdmin) return;
+  const sessionSnapshot = capturePrivateSession();
   const totalUsers = document.getElementById("adminTotalUsers");
   const totalRatings = document.getElementById("adminTotalRatings");
   const totalAlbums = document.getElementById("adminTotalAlbums");
@@ -15000,6 +15507,8 @@ async function loadAdminStats() {
     .select("*")
     .order("created_at", { ascending: false })
     .limit(10);
+
+  if (!isPrivateSessionCurrent(sessionSnapshot) || !isAdmin) return;
 
   if (membersError) {
     latestMembers.innerHTML = `<p class="small">Could not load members: ${escapeHtml(membersError.message)}</p>`;
@@ -15036,6 +15545,8 @@ async function loadAdminStats() {
   const { count: songCount } = await supabaseClient
     .from("songs")
     .select("*", { count: "exact", head: true });
+
+  if (!isPrivateSessionCurrent(sessionSnapshot) || !isAdmin) return;
 
   if (totalUsers) totalUsers.textContent = userCount || 0;
   if (totalRatings) totalRatings.textContent = (albumRatingCount || 0) + (songRatingCount || 0);
@@ -16264,12 +16775,7 @@ document.addEventListener("click", async (event) => {
 if (event.target.closest("#logoutProfileBtn")) {
     event.preventDefault();
 
-    await supabaseClient.auth.signOut();
-
-    currentUser = null;
-    currentProfile = null;
-
-    updateSessionUI();
+	await logOut();
 	showOnlySection("searchSection");
 
     profileModal.classList.add("hidden");
@@ -16928,14 +17434,14 @@ function getSharedRecordingSpotifyTrackId(song) {
   return occurrence?.spotify_track_id || "";
 }
 
-function getCurrentUserRatedTracksForSpotify(minimumRating) {
-  if (!currentUser) return [];
+function getCurrentUserRatedTracksForSpotify(minimumRating, userId = currentUser?.id) {
+  if (!userId) return [];
 
   const tracksByKey = new Map();
 
   allSongRatings
     .filter((ratingRow) => (
-      ratingRow.user_id === currentUser.id &&
+      ratingRow.user_id === userId &&
       Number(ratingRow.rating) >= minimumRating
     ))
     .forEach((ratingRow) => {
@@ -16969,71 +17475,48 @@ function getCurrentUserRatedTracksForSpotify(minimumRating) {
 
 async function refreshCurrentUserSpotifyRatings() {
   if (!currentUser) return;
+  const sessionSnapshot = capturePrivateSession();
   await ensureFullCatalogue();
+  assertPrivateSessionCurrent(sessionSnapshot);
   const ratings = await fetchQuickRateRows(
     "song_ratings",
     "id,user_id,song_id,canonical_song_id,rating",
-    currentUser.id
+    sessionSnapshot.userId,
+    sessionSnapshot
   );
+  assertPrivateSessionCurrent(sessionSnapshot);
   allSongRatings = [
-    ...allSongRatings.filter((row) => row.user_id !== currentUser.id),
+    ...allSongRatings.filter((row) => row.user_id !== sessionSnapshot.userId),
     ...ratings
   ];
 }
 
-function getGlobalTop100TracksForSpotify() {
-  const groupedSongs = new Map();
-
-  allSongRatings.forEach((ratingRow) => {
-    const song = allSongs.find(
-      (item) => Number(item.id) === Number(ratingRow.song_id)
-    );
-
-    const track = buildSpotifyTrack(song);
-    if (!track) return;
-
-    const key = getSpotifyTrackKey(track);
-    const current = groupedSongs.get(key) || {
-      ...track,
-      ratingTotal: 0,
-      ratingCount: 0,
-      users: new Set()
-    };
-
-    const userKey = String(ratingRow.user_id || "");
-
-    if (userKey && current.users.has(userKey)) {
-      return;
-    }
-
-    if (userKey) current.users.add(userKey);
-    current.ratingTotal += Number(ratingRow.rating || 0);
-    current.ratingCount += 1;
-    groupedSongs.set(key, current);
+async function getGlobalTop100TracksForSpotify() {
+  const { data, error } = await supabaseClient.rpc("get_global_top_tracks", {
+    p_limit: 100
   });
-
-  return [...groupedSongs.values()]
-    .filter((track) => track.ratingCount >= 3)
-    .map((track) => ({
-      id: track.id,
-      title: track.title,
-      artist: track.artist,
-      album: track.album,
-      spotify_track_id: track.spotify_track_id || "",
-      song: track.song,
-      rating: track.ratingTotal / track.ratingCount,
-      ratingCount: track.ratingCount
-    }))
-    .sort((a, b) => {
-      if (b.rating !== a.rating) return b.rating - a.rating;
-      if (b.ratingCount !== a.ratingCount) {
-        return b.ratingCount - a.ratingCount;
-      }
-
-      const artistComparison = a.artist.localeCompare(b.artist);
-      return artistComparison || a.title.localeCompare(b.title);
-    })
-    .slice(0, 100);
+  if (error) throw error;
+  return (data || []).map((row) => {
+    const song = {
+      id: Number(row.song_id),
+      canonical_song_id: row.canonical_song_id || null,
+      title: row.title || "",
+      artist: row.artist || "",
+      album_id: row.album_id ? Number(row.album_id) : null,
+      spotify_track_id: row.spotify_track_id || ""
+    };
+    return {
+      id: song.id,
+      title: song.title,
+      artist: song.artist,
+      album: row.album_title || "",
+      spotify_track_id: song.spotify_track_id,
+      recording_spotify_track_id: "",
+      song,
+      rating: Number(row.rounded_average),
+      ratingCountBand: normaliseCommunityRatingCountBand(row.rating_count_band)
+    };
+  });
 }
 
 function getSpotifyMatchCacheKey(bomTrack) {
@@ -17265,8 +17748,10 @@ async function synchroniseSpotifyPlaylist({
     setSpotifyMessage("Please log into Bank of Music first.");
     return;
   }
+  const sessionSnapshot = capturePrivateSession();
 
   const accessToken = await getValidSpotifyAccessToken();
+  if (!isPrivateSessionCurrent(sessionSnapshot)) return;
 
   if (!accessToken) {
     renderSpotifyDisconnected(
@@ -17284,22 +17769,26 @@ async function synchroniseSpotifyPlaylist({
     }
 
     const isTop100 = playlistType === "global-top-100";
-    await refreshCurrentUserSpotifyRatings();
+    if (!isTop100) await refreshCurrentUserSpotifyRatings();
+    assertPrivateSessionCurrent(sessionSnapshot);
     const tracks = isTop100
-      ? getGlobalTop100TracksForSpotify()
-      : getCurrentUserRatedTracksForSpotify(minimumRating);
+      ? await getGlobalTop100TracksForSpotify()
+      : getCurrentUserRatedTracksForSpotify(minimumRating, sessionSnapshot.userId);
+    assertPrivateSessionCurrent(sessionSnapshot);
     const sourceLabel = isTop100
       ? "the BoM Global Top 100"
       : `your ${minimumRating}+ ratings`;
 
     setSpotifyMessage(`Reading "${playlistName}"…`);
     const existingPlaylist = await findSpotifyPlaylistByName(playlistName);
+    assertPrivateSessionCurrent(sessionSnapshot);
     const existingTrackIds = existingPlaylist?.id
       ? await window.BOMSpotifyPlaylistSync.fetchSpotifyPlaylistTrackIds(
           spotifyApiRequest,
           existingPlaylist.id
         )
       : [];
+    assertPrivateSessionCurrent(sessionSnapshot);
 
     const requiringMatch = tracks.filter(
       (track) => !window.BOMSpotifyPlaylistSync.isValidSpotifyTrackId(track.spotify_track_id)
@@ -17317,15 +17806,18 @@ async function synchroniseSpotifyPlaylist({
           return null;
         }
         const confirmed = await resolveQuickRateSpotifyTrack(track.song);
+        assertPrivateSessionCurrent(sessionSnapshot);
         return confirmed?.identitySource === "recording" ? confirmed : null;
       },
       getCachedMatch: getCachedSpotifyMatch,
       resolveMissing: async (track) => {
         const spotifyTrack = await resolveQuickRateSpotifyTrack(track.song);
+        assertPrivateSessionCurrent(sessionSnapshot);
         if (spotifyTrack?.uri) cacheSpotifyMatch(track, spotifyTrack);
         return spotifyTrack;
       },
       onProgress: (progress) => {
+        if (!isPrivateSessionCurrent(sessionSnapshot)) return;
         if (progress.phase === "rate-limit") {
           updateSpotifyExportProgress(
             progress.index,
@@ -17344,6 +17836,7 @@ async function synchroniseSpotifyPlaylist({
         );
       }
     });
+    assertPrivateSessionCurrent(sessionSnapshot);
 
     const matched = resolution.tracks.map((bomTrack) => ({
       bomTrack,
@@ -17369,18 +17862,22 @@ async function synchroniseSpotifyPlaylist({
       return;
     }
 
+    assertPrivateSessionCurrent(sessionSnapshot);
     const created = !existingPlaylist?.id;
     const playlist = existingPlaylist || await createSpotifyPlaylist(
       playlistName,
       description
     );
+    assertPrivateSessionCurrent(sessionSnapshot);
     if (!playlist?.id) throw new Error("Spotify did not return a playlist ID.");
 
+    assertPrivateSessionCurrent(sessionSnapshot);
     const writes = await window.BOMSpotifyPlaylistSync.applySpotifyPlaylistDelta(
       spotifyApiRequest,
       playlist.id,
       delta
     );
+    assertPrivateSessionCurrent(sessionSnapshot);
 
     updateSpotifyExportProgress(
       tracks.length,
@@ -17410,6 +17907,7 @@ async function synchroniseSpotifyPlaylist({
           `${unmatched.length} unresolved.`
     );
   } catch (error) {
+    if (isStalePrivateSessionError(error) || !isPrivateSessionCurrent(sessionSnapshot)) return;
     console.error("Spotify playlist synchronisation failed:", error);
 
     const errorMessage =
@@ -17419,7 +17917,7 @@ async function synchroniseSpotifyPlaylist({
     setSpotifyMessage(errorMessage);
     alert("Spotify playlist synchronisation failed: " + errorMessage);
   } finally {
-    setSpotifySyncButtonsDisabled(false);
+    if (isPrivateSessionCurrent(sessionSnapshot)) setSpotifySyncButtonsDisabled(false);
   }
 }
 
@@ -17452,6 +17950,7 @@ document
    ============================================================ */
 
 let currentAppleMusicPlaylist = null;
+let currentAppleMusicPlaylistSession = null;
 
 function getAppleMusicExportElements() {
   return {
@@ -17471,6 +17970,7 @@ function setAppleMusicMessage(message) {
 function resetAppleMusicExportDisplay() {
   const elements = getAppleMusicExportElements();
   currentAppleMusicPlaylist = null;
+  currentAppleMusicPlaylistSession = null;
   elements.result?.classList.add("hidden");
   if (elements.result) elements.result.innerHTML = "";
   if (elements.progressBar) elements.progressBar.style.width = "0%";
@@ -17504,10 +18004,12 @@ function setAppleMusicPlaylistButtonsDisabled(disabled, activeButton = null) {
   });
 }
 
-function renderAppleMusicPlaylistLinks({ prepared, sourceLabel }) {
+function renderAppleMusicPlaylistLinks({ prepared, sourceLabel, sessionSnapshot }) {
+  assertPrivateSessionCurrent(sessionSnapshot);
   const elements = getAppleMusicExportElements();
   if (!elements.result) return;
   currentAppleMusicPlaylist = { ...prepared, sourceLabel };
+  currentAppleMusicPlaylistSession = sessionSnapshot;
   const count = prepared.tracks.length;
 
   elements.result.classList.remove("hidden");
@@ -17601,6 +18103,12 @@ function renderSoundiizTransferLinks(
 
 async function createCurrentAppleMusicSoundiizTransfer() {
   if (!currentAppleMusicPlaylist || !window.BOMAppleMusicPlaylist) return;
+  const sessionSnapshot = currentAppleMusicPlaylistSession;
+  if (!isPrivateSessionCurrent(sessionSnapshot)) {
+    resetAppleMusicExportDisplay();
+    return;
+  }
+  const preparedPlaylist = currentAppleMusicPlaylist;
   if (currentAppleMusicPlaylist.soundiizLinks?.length) {
     renderSoundiizTransferLinks(currentAppleMusicPlaylist.soundiizLinks);
     setAppleMusicMessage("Your temporary Soundiiz transfer link is already ready on this page.");
@@ -17615,8 +18123,9 @@ async function createCurrentAppleMusicSoundiizTransfer() {
 
   try {
     const links = await window.BOMAppleMusicPlaylist.createSoundiizImportLinks({
-      ...currentAppleMusicPlaylist,
+      ...preparedPlaylist,
       onProgress: ({ completed, total }) => {
+        if (!isPrivateSessionCurrent(sessionSnapshot)) return;
         updateAppleMusicExportProgress(
           completed,
           total,
@@ -17624,7 +18133,9 @@ async function createCurrentAppleMusicSoundiizTransfer() {
         );
       }
     });
-    currentAppleMusicPlaylist.soundiizLinks = links;
+    assertPrivateSessionCurrent(sessionSnapshot);
+    if (currentAppleMusicPlaylist !== preparedPlaylist) throw stalePrivateSessionError();
+    preparedPlaylist.soundiizLinks = links;
     renderSoundiizTransferLinks(links);
     setAppleMusicMessage(
       links.length === 1
@@ -17632,6 +18143,7 @@ async function createCurrentAppleMusicSoundiizTransfer() {
         : `${links.length} Soundiiz transfer parts ready. Open each within 24 hours to complete the Apple Music transfers.`
     );
   } catch (error) {
+    if (isStalePrivateSessionError(error) || !isPrivateSessionCurrent(sessionSnapshot)) return;
     const partialLinks = error?.soundiizLinks || [];
     const totalParts = error?.soundiizTotalParts || partialLinks.length;
     const errorMessage = error?.message || "Soundiiz could not prepare the transfer link.";
@@ -17642,8 +18154,10 @@ async function createCurrentAppleMusicSoundiizTransfer() {
         : `${errorMessage} The individual Apple Music search links are still available.`
     );
   } finally {
-    button.disabled = false;
-    button.textContent = originalLabel;
+    if (isPrivateSessionCurrent(sessionSnapshot)) {
+      button.disabled = false;
+      button.textContent = originalLabel;
+    }
   }
 }
 
@@ -17663,6 +18177,8 @@ async function copyAppleMusicPlaylistText(text) {
 
 async function shareCurrentAppleMusicPlaylist() {
   if (!currentAppleMusicPlaylist || !window.BOMAppleMusicPlaylist) return;
+  const sessionSnapshot = currentAppleMusicPlaylistSession;
+  if (!isPrivateSessionCurrent(sessionSnapshot)) return;
   const outcome = await window.BOMAppleMusicPlaylist.sharePlaylist({
     ...currentAppleMusicPlaylist,
     share: navigator.share
@@ -17670,6 +18186,7 @@ async function shareCurrentAppleMusicPlaylist() {
       : null,
     copy: copyAppleMusicPlaylistText
   });
+  if (!isPrivateSessionCurrent(sessionSnapshot)) return;
   if (outcome === "shared") {
     setAppleMusicMessage("Apple Music track links shared.");
   }
@@ -17685,6 +18202,7 @@ async function prepareAppleMusicPlaylist({
     setAppleMusicMessage("Please log into Bank of Music first.");
     return;
   }
+  const sessionSnapshot = capturePrivateSession();
   if (!window.BOMAppleMusicPlaylist) {
     setAppleMusicMessage("Apple Music playlist links are unavailable.");
     return;
@@ -17696,10 +18214,12 @@ async function prepareAppleMusicPlaylist({
   try {
     const isTop100 = playlistType === "global-top-100";
     setAppleMusicMessage(`Preparing "${playlistName}"…`);
-    await refreshCurrentUserSpotifyRatings();
+    if (!isTop100) await refreshCurrentUserSpotifyRatings();
+    assertPrivateSessionCurrent(sessionSnapshot);
     const tracks = isTop100
-      ? getGlobalTop100TracksForSpotify()
-      : getCurrentUserRatedTracksForSpotify(minimumRating);
+      ? await getGlobalTop100TracksForSpotify()
+      : getCurrentUserRatedTracksForSpotify(minimumRating, sessionSnapshot.userId);
+    assertPrivateSessionCurrent(sessionSnapshot);
     const sourceLabel = isTop100
       ? "the BoM Global Top 100"
       : `your ${minimumRating}+ ratings`;
@@ -17719,17 +18239,18 @@ async function prepareAppleMusicPlaylist({
       tracks.length,
       `Prepared ${prepared.tracks.length} Apple Music link${prepared.tracks.length === 1 ? "" : "s"}.`
     );
-    renderAppleMusicPlaylistLinks({ prepared, sourceLabel });
+    renderAppleMusicPlaylistLinks({ prepared, sourceLabel, sessionSnapshot });
     setAppleMusicMessage(
       `Prepared ${prepared.tracks.length} Apple Music track link${prepared.tracks.length === 1 ? "" : "s"} for "${playlistName}".`
     );
   } catch (error) {
+    if (isStalePrivateSessionError(error) || !isPrivateSessionCurrent(sessionSnapshot)) return;
     console.error("Apple Music playlist link preparation failed:", error);
     const errorMessage = error?.message || "The Apple Music links could not be prepared.";
     setAppleMusicMessage(errorMessage);
     alert("Apple Music links could not be prepared: " + errorMessage);
   } finally {
-    setAppleMusicPlaylistButtonsDisabled(false);
+    if (isPrivateSessionCurrent(sessionSnapshot)) setAppleMusicPlaylistButtonsDisabled(false);
   }
 }
 
@@ -17766,6 +18287,7 @@ document.addEventListener("click", (event) => {
    ============================================================ */
 
 let currentAmazonMusicPlaylist = null;
+let currentAmazonMusicPlaylistSession = null;
 
 function getAmazonMusicExportElements() {
   return {
@@ -17785,6 +18307,7 @@ function setAmazonMusicMessage(message) {
 function resetAmazonMusicExportDisplay() {
   const elements = getAmazonMusicExportElements();
   currentAmazonMusicPlaylist = null;
+  currentAmazonMusicPlaylistSession = null;
   elements.result?.classList.add("hidden");
   if (elements.result) elements.result.innerHTML = "";
   if (elements.progressBar) elements.progressBar.style.width = "0%";
@@ -17818,10 +18341,12 @@ function setAmazonMusicPlaylistButtonsDisabled(disabled, activeButton = null) {
   });
 }
 
-function renderAmazonMusicPlaylistTransfer({ prepared, sourceLabel }) {
+function renderAmazonMusicPlaylistTransfer({ prepared, sourceLabel, sessionSnapshot }) {
+  assertPrivateSessionCurrent(sessionSnapshot);
   const elements = getAmazonMusicExportElements();
   if (!elements.result) return;
   currentAmazonMusicPlaylist = { ...prepared, sourceLabel };
+  currentAmazonMusicPlaylistSession = sessionSnapshot;
   const count = prepared.tracks.length;
 
   elements.result.classList.remove("hidden");
@@ -17855,6 +18380,12 @@ function renderAmazonMusicPlaylistTransfer({ prepared, sourceLabel }) {
 
 async function createCurrentAmazonMusicSoundiizTransfer() {
   if (!currentAmazonMusicPlaylist || !window.BOMAppleMusicPlaylist) return;
+  const sessionSnapshot = currentAmazonMusicPlaylistSession;
+  if (!isPrivateSessionCurrent(sessionSnapshot)) {
+    resetAmazonMusicExportDisplay();
+    return;
+  }
+  const preparedPlaylist = currentAmazonMusicPlaylist;
   const renderOptions = {
     resultId: "amazonMusicSoundiizResult",
     serviceName: "Amazon Music"
@@ -17878,9 +18409,10 @@ async function createCurrentAmazonMusicSoundiizTransfer() {
 
   try {
     const links = await window.BOMAppleMusicPlaylist.createSoundiizImportLinks({
-      ...currentAmazonMusicPlaylist,
+      ...preparedPlaylist,
       destination: window.BOMAppleMusicPlaylist.SOUNDIIZ_AMAZON_MUSIC_DESTINATION,
       onProgress: ({ completed, total }) => {
+        if (!isPrivateSessionCurrent(sessionSnapshot)) return;
         updateAmazonMusicExportProgress(
           completed,
           total,
@@ -17888,7 +18420,9 @@ async function createCurrentAmazonMusicSoundiizTransfer() {
         );
       }
     });
-    currentAmazonMusicPlaylist.soundiizLinks = links;
+    assertPrivateSessionCurrent(sessionSnapshot);
+    if (currentAmazonMusicPlaylist !== preparedPlaylist) throw stalePrivateSessionError();
+    preparedPlaylist.soundiizLinks = links;
     renderSoundiizTransferLinks(links, links.length, "", renderOptions);
     setAmazonMusicMessage(
       links.length === 1
@@ -17896,6 +18430,7 @@ async function createCurrentAmazonMusicSoundiizTransfer() {
         : `${links.length} Soundiiz transfer parts ready. Open each within 24 hours to complete the Amazon Music transfers.`
     );
   } catch (error) {
+    if (isStalePrivateSessionError(error) || !isPrivateSessionCurrent(sessionSnapshot)) return;
     const partialLinks = error?.soundiizLinks || [];
     const totalParts = error?.soundiizTotalParts || partialLinks.length;
     const errorMessage = error?.message || "Soundiiz could not prepare the transfer link.";
@@ -17906,8 +18441,10 @@ async function createCurrentAmazonMusicSoundiizTransfer() {
         : `${errorMessage} Please try the Amazon Music transfer again.`
     );
   } finally {
-    button.disabled = false;
-    button.textContent = originalLabel;
+    if (isPrivateSessionCurrent(sessionSnapshot)) {
+      button.disabled = false;
+      button.textContent = originalLabel;
+    }
   }
 }
 
@@ -17921,6 +18458,7 @@ async function prepareAmazonMusicPlaylist({
     setAmazonMusicMessage("Please log into Bank of Music first.");
     return;
   }
+  const sessionSnapshot = capturePrivateSession();
   if (!window.BOMAppleMusicPlaylist) {
     setAmazonMusicMessage("Amazon Music playlist transfers are unavailable.");
     return;
@@ -17932,10 +18470,12 @@ async function prepareAmazonMusicPlaylist({
   try {
     const isTop100 = playlistType === "global-top-100";
     setAmazonMusicMessage(`Preparing "${playlistName}"…`);
-    await refreshCurrentUserSpotifyRatings();
+    if (!isTop100) await refreshCurrentUserSpotifyRatings();
+    assertPrivateSessionCurrent(sessionSnapshot);
     const tracks = isTop100
-      ? getGlobalTop100TracksForSpotify()
-      : getCurrentUserRatedTracksForSpotify(minimumRating);
+      ? await getGlobalTop100TracksForSpotify()
+      : getCurrentUserRatedTracksForSpotify(minimumRating, sessionSnapshot.userId);
+    assertPrivateSessionCurrent(sessionSnapshot);
     const sourceLabel = isTop100
       ? "the BoM Global Top 100"
       : `your ${minimumRating}+ ratings`;
@@ -17955,17 +18495,18 @@ async function prepareAmazonMusicPlaylist({
       tracks.length,
       `Prepared ${prepared.tracks.length} track${prepared.tracks.length === 1 ? "" : "s"} for Soundiiz.`
     );
-    renderAmazonMusicPlaylistTransfer({ prepared, sourceLabel });
+    renderAmazonMusicPlaylistTransfer({ prepared, sourceLabel, sessionSnapshot });
     setAmazonMusicMessage(
       `Prepared ${prepared.tracks.length} track${prepared.tracks.length === 1 ? "" : "s"} for "${playlistName}".`
     );
   } catch (error) {
+    if (isStalePrivateSessionError(error) || !isPrivateSessionCurrent(sessionSnapshot)) return;
     console.error("Amazon Music playlist preparation failed:", error);
     const errorMessage = error?.message || "The Amazon Music transfer could not be prepared.";
     setAmazonMusicMessage(errorMessage);
     alert("Amazon Music transfer could not be prepared: " + errorMessage);
   } finally {
-    setAmazonMusicPlaylistButtonsDisabled(false);
+    if (isPrivateSessionCurrent(sessionSnapshot)) setAmazonMusicPlaylistButtonsDisabled(false);
   }
 }
 
@@ -18381,12 +18922,18 @@ handleSpotifyAuthorizationCallback()
 
 supabaseClient.auth.onAuthStateChange((event, session) => {
 
-  currentUser = session ? session.user : null;
+  const previousUserId = setCurrentUser(session ? session.user : null);
+  const sessionSnapshot = capturePrivateSession();
 
-  if (passwordRecovery?.handleAuthEvent(event, session)) return;
+  if (passwordRecovery?.handleAuthEvent(event, session)) {
+    void reconcilePrivateRatingSession(previousUserId).catch(handleCatalogueLoadFailure);
+    return;
+  }
 
-  ensureUserProfile()
+  reconcilePrivateRatingSession(previousUserId)
+    .then(() => ensureUserProfile())
     .then(() => {
+      if (!isPrivateSessionCurrent(sessionSnapshot)) return false;
       updateSessionUI();
       return refreshDiscoverUI();
     })
@@ -18444,6 +18991,7 @@ async function copyTextToClipboard(text, successMessage = "Copied.") {
 
 async function getFollowerCounts(profileId) {
   if (!profileId) return { followers: 0, following: 0, isFollowing: false };
+  const sessionSnapshot = capturePrivateSession();
 
   let followers = 0;
   let following = 0;
@@ -18466,14 +19014,14 @@ async function getFollowerCounts(profileId) {
   } catch {}
 
   try {
-    if (currentUser && currentUser.id !== profileId) {
+    if (sessionSnapshot.userId && sessionSnapshot.userId !== profileId) {
       const { data } = await supabaseClient
         .from("user_follows")
         .select("id")
-        .eq("follower_id", currentUser.id)
+        .eq("follower_id", sessionSnapshot.userId)
         .eq("following_id", profileId)
         .maybeSingle();
-      isFollowing = Boolean(data);
+      if (isPrivateSessionCurrent(sessionSnapshot)) isFollowing = Boolean(data);
     }
   } catch {}
 
@@ -18485,8 +19033,8 @@ async function findProfileByHandle(handle) {
   if (!clean) return null;
 
   const { data, error } = await supabaseClient
-    .from("profiles")
-    .select("id, handle, member_number, created_at, is_admin, is_founding_member")
+    .from("public_member_profiles")
+    .select("id, handle, member_number, is_founding_member")
     .eq("handle", clean)
     .maybeSingle();
 
@@ -18499,6 +19047,7 @@ async function findProfileByHandle(handle) {
 
 async function updateCurrentUserHandle() {
   if (!currentUser) return;
+  const sessionSnapshot = capturePrivateSession();
   const input = document.getElementById("profileHandleInput");
   const newHandle = cleanHandle(input?.value || "");
 
@@ -18510,14 +19059,16 @@ async function updateCurrentUserHandle() {
   const { data, error } = await supabaseClient
     .from("profiles")
     .update({ handle: newHandle })
-    .eq("id", currentUser.id)
-    .select("id, handle, member_number, created_at, is_admin, avatar_url, bio, is_founding_member")
+    .eq("id", sessionSnapshot.userId)
+    .select("id, handle, member_number, created_at, is_admin, birth_year, is_founding_member, public_top_albums_enabled")
     .single();
 
   if (error) {
     setMessage(globalSearchMessage, error.message);
     return;
   }
+
+  if (!isPrivateSessionCurrent(sessionSnapshot)) return;
 
   currentProfile = data;
   updateSessionUI();
@@ -18530,11 +19081,12 @@ async function followProfile(profileId) {
     setMessage(globalSearchMessage, "Please log in first.");
     return;
   }
-  if (!profileId || profileId === currentUser.id) return;
+  const sessionSnapshot = capturePrivateSession();
+  if (!profileId || profileId === sessionSnapshot.userId) return;
 
   const { error } = await supabaseClient
     .from("user_follows")
-    .upsert([{ follower_id: currentUser.id, following_id: profileId }], {
+    .upsert([{ follower_id: sessionSnapshot.userId, following_id: profileId }], {
       onConflict: "follower_id,following_id"
     });
 
@@ -18543,17 +19095,20 @@ async function followProfile(profileId) {
     return;
   }
 
+  if (!isPrivateSessionCurrent(sessionSnapshot)) return;
+
   setMessage(globalSearchMessage, "Profile followed.");
   await openPublicProfileById(profileId);
 }
 
 async function unfollowProfile(profileId) {
   if (!currentUser || !profileId) return;
+  const sessionSnapshot = capturePrivateSession();
 
   const { error } = await supabaseClient
     .from("user_follows")
     .delete()
-    .eq("follower_id", currentUser.id)
+    .eq("follower_id", sessionSnapshot.userId)
     .eq("following_id", profileId);
 
   if (error) {
@@ -18561,14 +19116,16 @@ async function unfollowProfile(profileId) {
     return;
   }
 
+  if (!isPrivateSessionCurrent(sessionSnapshot)) return;
+
   setMessage(globalSearchMessage, "Profile unfollowed.");
   await openPublicProfileById(profileId);
 }
 
 async function openPublicProfileById(profileId) {
   const { data, error } = await supabaseClient
-    .from("profiles")
-    .select("id, handle, member_number, created_at, is_admin, is_founding_member")
+    .from("public_member_profiles")
+    .select("id, handle, member_number, is_founding_member")
     .eq("id", profileId)
     .maybeSingle();
 
@@ -18600,22 +19157,23 @@ async function openPublicProfileByHandle(handle) {
 
 async function renderPublicProfile(profile) {
   if (!profileModal || !profile) return;
+  const sessionSnapshot = capturePrivateSession();
 
   const counts = await getFollowerCounts(profile.id);
-  const isOwnProfile = currentUser && profile.id === currentUser.id;
+  if (!isPrivateSessionCurrent(sessionSnapshot)) return;
+  const isOwnProfile = sessionSnapshot.userId && profile.id === sessionSnapshot.userId;
   const displayHandle = profile.handle ? `@${String(profile.handle).replace(/^@+/, "")}` : "Unknown member";
   const profileUrl = getProfileShareUrl(profile.handle);
 
   let albumRows = [];
   try {
-    const { data } = await supabaseClient
-      .from("ratings")
-      .select("album_id, rating")
-      .eq("user_id", profile.id)
-      .order("rating", { ascending: false })
-      .limit(10);
+    const { data } = await supabaseClient.rpc("get_public_profile_top_albums", {
+      p_profile_id: profile.id
+    });
     albumRows = data || [];
   } catch {}
+
+  if (!isPrivateSessionCurrent(sessionSnapshot)) return;
 
   const topAlbums = albumRows
     .map((ratingRow) => {
@@ -18663,8 +19221,9 @@ async function renderPublicProfile(profile) {
             </div>
             <div class="profile-album-rating">${isStageOnePresentation() ? "" : "⭐ "}${item.rating}/10</div>
           </div>
-        `).join("") : `<p class="small">No public ratings yet.</p>`}
+        `).join("") : `<p class="small">This member has not shared a public top ten.</p>`}
       </div>
+      <div class="profile-help-note">Top-ten album sharing is optional and private by default. When a member opts in, only up to 10 top-rated albums and their exact scores are shown; all other rating history stays private.</div>
     </div>
   `;
 
@@ -18691,11 +19250,14 @@ if (profilePanel) {
 
 async function renderProfileSocialExtras() {
   if (!profileModal || !currentUser || !currentProfile) return;
+  const sessionSnapshot = capturePrivateSession();
+  const profile = currentProfile;
   const panel = profileModal.querySelector(".profile-card-panel");
   if (!panel || panel.querySelector(".profile-social-panel")) return;
 
-  const counts = await getFollowerCounts(currentUser.id);
-  const profileUrl = getProfileShareUrl(currentProfile.handle);
+  const counts = await getFollowerCounts(sessionSnapshot.userId);
+  if (!isPrivateSessionCurrent(sessionSnapshot) || currentProfile !== profile) return;
+  const profileUrl = getProfileShareUrl(profile.handle);
 
   const socialPanel = document.createElement("div");
   socialPanel.className = "profile-social-panel";
@@ -18707,7 +19269,7 @@ async function renderProfileSocialExtras() {
     </div>
 
     <div class="profile-edit-row">
-      <input id="profileHandleInput" value="${escapeHtml(currentProfile.handle || "")}" placeholder="Choose a handle" maxlength="24">
+      <input id="profileHandleInput" value="${escapeHtml(profile.handle || "")}" placeholder="Choose a handle" maxlength="24">
       <button id="profileUpdateHandleBtn" type="button">Update handle</button>
     </div>
 
@@ -18715,6 +19277,7 @@ async function renderProfileSocialExtras() {
       <input id="profileFindHandleInput" placeholder="Find a user by handle">
       <button id="profileFindHandleBtn" type="button" class="secondary-btn">Find user</button>
       <button id="profileCopyMyLinkBtn" type="button" class="secondary-btn" data-profile-copy-link="${escapeHtml(profileUrl)}">Copy my profile link</button>
+      <button type="button" class="secondary-btn" data-open-profile-sharing-settings="true">Sharing settings</button>
     </div>
   `;
 
@@ -18777,6 +19340,14 @@ document.addEventListener("click", async (event) => {
   if (event.target.closest("#profileFindHandleBtn")) {
     const handle = document.getElementById("profileFindHandleInput")?.value || "";
     await openPublicProfileByHandle(handle);
+    return;
+  }
+
+  if (event.target.closest("[data-open-profile-sharing-settings]")) {
+    closeProfileModal();
+    showOnlySection("settingsSection");
+    syncPublicTopAlbumsSharingControls();
+    document.getElementById("publicTopAlbumsToggle")?.focus();
     return;
   }
 });
@@ -18993,7 +19564,10 @@ showOnlySection = function(targetId) {
   originalShowOnlySectionV32(targetId);
   applySectionTransition(targetId);
   if (targetId === "searchSection") clearRealShareLinkState();
-  if (targetId === "settingsSection") syncMusicSettingsReturnControl();
+  if (targetId === "settingsSection") {
+    syncMusicSettingsReturnControl();
+    syncPublicTopAlbumsSharingControls();
+  }
   setTimeout(() => {
     if (typeof updateSendToFriendVisibility === "function") updateSendToFriendVisibility();
     bindSelectedAlbumSwipe();
@@ -19164,7 +19738,9 @@ function renderProfileModalContent() {
           </div>
         `).join("") : `<p class="small">No rated albums yet.</p>`}
       </div>
-      <div class="profile-help-note">Your average rating is calculated from your album and track ratings.</div>
+      <div class="profile-help-note">Your average and complete rating history remain visible only to you. ${currentProfile?.public_top_albums_enabled === true
+        ? "You have chosen to share up to 10 top-rated albums and their exact scores on your public profile."
+        : "Top-ten album sharing is private by default and currently off. You can enable it in Account settings."}</div>
     </div>
   `;
 }

@@ -22,8 +22,8 @@
     const secondary = isAlbum
       ? [row.artist, row.year].filter(Boolean).join(" · ")
       : [row.artist, row.albumTitle, row.year].filter(Boolean).join(" · ");
-    const count = Number(row.ratingCount || 0);
-    const countLabel = count ? `${count.toLocaleString()} community rating${count === 1 ? "" : "s"}` : "Community rating count unavailable";
+    const countBand = String(row.ratingCountBand || "");
+    const countLabel = countBand ? `${countBand} community ratings` : "Community rating count unavailable";
     const score = Number(row.averageRating);
     return `<article class="chart-row bom-v1-chart-row" tabindex="0" role="link"
       data-chart-type="${isAlbum ? "album" : "song"}"
@@ -34,15 +34,15 @@
       <span class="bom-v1-chart-rank" aria-hidden="true">${String(index + 1).padStart(2, "0")}</span>
       ${artwork(row)}
       <span class="bom-v1-chart-copy"><strong>${escapeHtml(row.title)}</strong><span>${escapeHtml(secondary || "Information unavailable")}</span></span>
-      <span class="bom-v1-chart-score" title="${escapeHtml(countLabel)}"><strong>${Number.isFinite(score) ? score.toFixed(1) : "—"}</strong><small>/ 10</small><span>Community</span></span>
+      <span class="bom-v1-chart-score" title="${escapeHtml(countLabel)}"><strong>${Number.isFinite(score) ? score.toFixed(1) : "—"}</strong><small>/ 10</small><span>${escapeHtml(countBand ? `${countBand} ratings` : "Community")}</span></span>
     </article>`;
   }
 
   function list(rows, type) {
     if (!rows.length) {
       return window.BOMUI.SectionState({
-        title: `No rated ${type === "albums" ? "albums" : "tracks"} yet.`,
-        message: "Community rankings will appear as ratings are added."
+        title: "Awaiting more community ratings.",
+        message: `The chart appears once at least 3 members have rated ${type === "albums" ? "an album" : "a track"}.`
       });
     }
     return `<div class="bom-v1-chart-list" aria-label="Top ${type === "albums" ? "albums" : "tracks"}">${rows.slice(0, 10).map((row, index) => chartRow(row, index, type)).join("")}</div>`;
@@ -58,7 +58,7 @@
         ${window.BOMUI.SegmentedControl({ label: "Chart type", selected: selectedType, options: [{ value: "albums", text: "Top Albums" }, { value: "tracks", text: "Top Tracks" }] })}
       </header>
       <section class="bom-v1-charts-section" aria-labelledby="bomChartsTitle">
-        <header><div><p>Community chart</p><h2 id="bomChartsTitle">Top 10 ${selectedType === "albums" ? "Albums" : "Tracks"}</h2></div><span>Ranked by rating, then number of ratings</span></header>
+        <header><div><p>Community chart</p><h2 id="bomChartsTitle">Top 10 ${selectedType === "albums" ? "Albums" : "Tracks"}</h2></div><span>Rounded to the nearest 0.5 · counts shown in bands</span></header>
         ${list(rows, selectedType)}
       </section>
     </article>`;

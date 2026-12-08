@@ -21,6 +21,14 @@ function harness({ albums = [], songs = [], cached = true, detail = release(), f
   let nextId = 100;
   const context = {
     currentUser: { id: 'user-1' }, isAdmin: false, selectedItem: selection(), allAlbums: cached ? structuredClone(albums) : [], allSongs: cached ? structuredClone(songs) : [],
+    privateSessionGeneration: 0,
+    capturePrivateSession: userId => Object.freeze({
+      generation: context.privateSessionGeneration,
+      userId: String(userId ?? context.currentUser?.id ?? '')
+    }),
+    isPrivateSessionCurrent: snapshot => Boolean(snapshot) &&
+      snapshot.generation === context.privateSessionGeneration &&
+      snapshot.userId === String(context.currentUser?.id || ''),
     console: { warn() {}, error() {} }, albumTrackCache: {}, releaseGroupCoverCache: {}, selectedItemDetail: { innerHTML: '' }, window: { setTimeout },
     spotifyAlbumRenderRequestGeneration: 0, disposeSpotifyAlbumPlayer() {},
     predictiveCataloguePromise: Promise.resolve([]), predictiveCatalogueLoadedAt: 1,

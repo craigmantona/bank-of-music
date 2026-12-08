@@ -6,7 +6,9 @@ import vm from "node:vm";
 const app = await readFile(new URL("../app.js", import.meta.url), "utf8");
 const loaderStart = app.indexOf("const artistDetailLoadPromises");
 const loaderEnd = app.indexOf("async function ensureFullCatalogue", loaderStart);
-const loader = app.slice(loaderStart, loaderEnd);
+const ownerHelperEnd = app.indexOf("async function fetchAllSessionRows", loaderStart);
+const detailLoaderStart = app.indexOf("async function loadCommunityRatingContext", loaderStart);
+const loader = `${app.slice(loaderStart, ownerHelperEnd)}\n${app.slice(detailLoaderStart, loaderEnd)}`;
 const artistLoader = app.slice(app.indexOf("function getArtistDetailDataKey", loaderStart), loaderEnd);
 const renderStart = app.indexOf("async function renderSelectedItem");
 const renderEnd = app.indexOf("function getSavedAlbumByTitleArtist", renderStart);
@@ -14,7 +16,8 @@ const render = app.slice(renderStart, renderEnd);
 
 test("artist detail uses its bounded loader instead of the full catalogue", () => {
   assert.match(render, /selectedItem\.type === "artist"[\s\S]*artistData = await loadArtistDetailData\(selectedItem\)/);
-  assert.match(render, /renderArtistDetail\(selectedItem, artistData\)/);
+  assert.match(render, /renderArtistDetail\(selectedItem, artistData, \{\s*sessionSnapshot,\s*parentRenderGeneration: renderGeneration/);
+  assert.match(render, /!isPrivateSessionCurrent\(sessionSnapshot\)/);
   assert.doesNotMatch(loader, /fetchAllRows|loadLibrary|canonical_recordings/);
 });
 
@@ -22,10 +25,13 @@ test("artist loader requests only selected-artist and related rating data", () =
   assert.match(loader, /from\("albums"\)\.select\("\*"\)\.ilike\("artist", artistName\)/);
   assert.match(loader, /from\("songs"\)\.select\("\*"\)\.ilike\("artist", artistName\)/);
   assert.match(loader, /from\("artist_catalog"\)/);
-  assert.match(loader, /fetchRowsInChunks\("ratings", "album_id", albumIds/);
+  assert.match(loader, /fetchOwnerRowsInChunks\("ratings", "album_id", albumIds/);
   assert.doesNotMatch(artistLoader, /fetchRowsInChunks\("songs", "canonical_song_id"/);
-  assert.match(loader, /fetchRowsInChunks\("song_ratings", "song_id", relatedSongIds/);
-  assert.match(loader, /fetchRowsInChunks\("song_ratings", "canonical_song_id", canonicalIds/);
+  assert.match(loader, /fetchOwnerRowsInChunks\("song_ratings", "song_id", relatedSongIds/);
+  assert.match(loader, /fetchOwnerRowsInChunks\("song_ratings", "canonical_song_id", canonicalIds/);
+  assert.match(loader, /loadCommunityRatingContext\(\{ albumIds, songs: relatedSongs \}\)/);
+  assert.match(artistLoader, /const sessionSnapshot = capturePrivateSession\(\)/);
+  assert.match(artistLoader, /assertPrivateSessionCurrent\(sessionSnapshot\);[\s\S]*artistDetailDataCache\.set/);
 });
 
 test("artist data remains scoped and never claims the full catalogue is ready", () => {
@@ -53,7 +59,9 @@ test("bounded artist loader returns local albums, tracks, ratings and identity",
     followed_artists: [{ artist_name: "Radiohead" }],
     catalogue_release_group_exclusions: [],
     ratings: [{ user_id: "listener", album_id: 7, rating: 9 }],
-    song_ratings: [{ user_id: "listener", song_id: null, canonical_song_id: canonicalId, rating: 8 }]
+    song_ratings: [{ user_id: "listener", song_id: null, canonical_song_id: canonicalId, rating: 8 }],
+    community_album_rating_summaries: [{ album_id: 7, rounded_average: 8.5, rating_count_band: "3–5" }],
+    community_song_rating_summaries: [{ rating_key: `canonical:${canonicalId}`, canonical_song_id: canonicalId, song_id: null, rounded_average: 8, rating_count_band: "3–5" }]
   };
   const calls = [];
   const client = { from(table) {
@@ -80,9 +88,17 @@ test("bounded artist loader returns local albums, tracks, ratings and identity",
   } };
   const context = {
     Map, Set, Promise, supabaseClient: client, fullCatalogueReady: false, currentUser: { id: "listener" },
+    communityAlbumRatingSummariesById: new Map(), communitySongRatingSummariesByKey: new Map(),
+    capturePrivateSession: (userId = "listener") => ({ userId, generation: 1 }),
+    isPrivateSessionCurrent: snapshot => snapshot?.userId === "listener" && snapshot?.generation === 1,
+    assertPrivateSessionCurrent: snapshot => {
+      if (snapshot?.userId !== "listener" || snapshot?.generation !== 1) throw new Error("stale private session");
+    },
     normaliseText: value => String(value || "").trim(), normaliseCompare: value => String(value || "").trim().toLowerCase(),
     getCanonicalSongId: song => String(song?.canonical_song_id || ""),
-    getConfirmedMusicBrainzRecordingId: () => ""
+    getCommunitySongRatingKey: song => song?.canonical_song_id ? `canonical:${song.canonical_song_id}` : `song:${Number(song?.id)}`,
+    getConfirmedMusicBrainzRecordingId: () => "",
+    normaliseCommunityRatingCountBand: value => ["3–5", "6–10", "11+"].includes(value) ? value : ""
   };
   vm.runInNewContext(loader, context);
   const data = await context.loadArtistDetailData({ type: "artist", name: "Radiohead" });
@@ -92,6 +108,8 @@ test("bounded artist loader returns local albums, tracks, ratings and identity",
   assert.equal(data.relatedSongs.length, 1);
   assert.equal(data.albumRatings.length, 1);
   assert.equal(data.songRatings.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(context.communityAlbumRatingSummariesById.get(7))), { avg: 8.5, band: "3–5" });
+  assert.deepEqual(JSON.parse(JSON.stringify(context.communitySongRatingSummariesByKey.get(`canonical:${canonicalId}`))), { avg: 8, band: "3–5" });
   assert.equal(data.followed, true);
   assert.equal(calls.some(([table]) => table === "canonical_recordings"), false);
 });

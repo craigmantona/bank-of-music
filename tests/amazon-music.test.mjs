@@ -26,7 +26,9 @@ test("Amazon Music settings expose all five BoM playlists through Soundiiz", () 
 
 test("Amazon Music playlist preparation reuses rating sources and the guarded destination", () => {
   assert.match(app, /prepareAmazonMusicPlaylist/);
-  assert.match(app, /getCurrentUserRatedTracksForSpotify\(minimumRating\)/);
+  assert.match(app, /async function prepareAmazonMusicPlaylist[\s\S]*const sessionSnapshot = capturePrivateSession\(\)/);
+  assert.match(app, /getCurrentUserRatedTracksForSpotify\(minimumRating, sessionSnapshot\.userId\)/);
+  assert.match(app, /assertPrivateSessionCurrent\(sessionSnapshot\);[\s\S]*renderAmazonMusicPlaylistTransfer\(\{ prepared, sourceLabel, sessionSnapshot \}\)/);
   assert.match(app, /getGlobalTop100TracksForSpotify\(\)/);
   assert.match(app, /SOUNDIIZ_AMAZON_MUSIC_DESTINATION/);
   assert.match(app, /serviceName: "Amazon Music"/);

@@ -25,7 +25,7 @@ function loadRatingsUI() {
 
 test("Stage 2E loads only within the Stage 1 asset chain", () => {
   assert.match(html, /get\("ui"\) !== "legacy"/);
-  assert.match(html, /bom-ratings\.js\?v=2/);
+  assert.match(html, /bom-ratings\.js\?v=3/);
   assert.match(html, /app\.js\?v=\d+&autocomplete=2&search-autosave=1&listening-ui=6/);
   assert.match(app, /isStageOnePresentation\(\) && window\.BOMRatingsUI/);
 });
@@ -44,20 +44,33 @@ test("Albums and tracks clearly expose personal and community scores", () => {
   const ui = loadRatingsUI();
   const model = {
     authenticated: true,
-    albums: [{ id: 1, title: "A Long Album Title", artist: "The Artist", year: "1999", artworkUrl: "cover.jpg", personal: 9, community: { average: 8.4, count: 21 } }],
-    tracks: [{ id: 2, title: "A Long Track Title", artist: "The Artist", albumId: 1, albumTitle: "A Long Album Title", year: "1999", artworkUrl: "", personal: 10, community: { average: 9.1, count: 7 } }]
+    albums: [{ id: 1, title: "A Long Album Title", artist: "The Artist", year: "1999", artworkUrl: "cover.jpg", personal: 9, community: { average: 8.5, countBand: "11+" } }],
+    tracks: [{ id: 2, title: "A Long Track Title", artist: "The Artist", albumId: 1, albumTitle: "A Long Album Title", year: "1999", artworkUrl: "", personal: 10, community: { average: 9, countBand: "6–10" } }]
   };
   const albums = ui.render(model, "albums");
   assert.match(albums, /Your life in records/);
   assert.match(albums, /A Long Album Title/);
   assert.match(albums, /<small>You<\/small><strong>9<\/strong>/);
-  assert.match(albums, /<small>Community<\/small><strong>8\.4<\/strong>/);
-  assert.match(albums, /21 ratings/);
+  assert.match(albums, /<small>Community · 11\+ ratings<\/small><strong>8\.5<\/strong>/);
+  assert.match(albums, /11\+ community ratings/);
   const tracks = ui.render(model, "tracks");
   assert.match(tracks, /A Long Track Title/);
   assert.match(tracks, /A Long Album Title · 1999/);
   assert.match(tracks, /Artwork unavailable/);
   assert.match(tracks, /<small>You<\/small><strong>10<\/strong>/);
+});
+
+test("personal scores remain visible while a low-data community score explains the threshold", () => {
+  const ui = loadRatingsUI();
+  const output = ui.render({
+    authenticated: true,
+    albums: [{ id: 1, title: "Owner rated", artist: "Artist", year: "2000", artworkUrl: "", personal: 9, community: null }],
+    tracks: []
+  }, "albums");
+
+  assert.match(output, /<small>You<\/small><strong>9<\/strong>/);
+  assert.match(output, /<small>Community<\/small><strong>3 ratings needed<\/strong>/);
+  assert.match(output, /Community score appears after 3 members rate this/);
 });
 
 test("Ratings controls support collection-scale filtering and sorting", () => {

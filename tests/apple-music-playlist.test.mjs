@@ -218,7 +218,9 @@ test("Apple Music settings mirror Spotify playlist choices and publish the link 
   assert.match(app, /Transfer with Soundiiz/);
   assert.match(app, /valid for 24 hours/i);
   assert.match(app, /separate \$\{escapeHtml\(serviceName\)\} playlist unless you combine them afterwards/i);
-  assert.match(app, /getCurrentUserRatedTracksForSpotify\(minimumRating\)/);
+  assert.match(app, /async function prepareAppleMusicPlaylist[\s\S]*const sessionSnapshot = capturePrivateSession\(\)/);
+  assert.match(app, /getCurrentUserRatedTracksForSpotify\(minimumRating, sessionSnapshot\.userId\)/);
+  assert.match(app, /assertPrivateSessionCurrent\(sessionSnapshot\);[\s\S]*renderAppleMusicPlaylistLinks\(\{ prepared, sourceLabel, sessionSnapshot \}\)/);
   assert.match(app, /getGlobalTop100TracksForSpotify\(\)/);
   assert.match(app, /navigator\.share/);
   assert.doesNotMatch(app, /api\.music\.apple\.com\/v1\/me\/library\/playlists/);

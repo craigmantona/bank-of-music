@@ -15,7 +15,7 @@ test("feature is disabled by default and its assets remain lazy", () => {
   assert.equal(/<script[^>]+bom-higher-lower\.js/.test(html), false);
   assert.equal(/<link[^>]+bom-higher-lower\.css/.test(html), false);
   assert.match(app, /style\.href = "bom-higher-lower\.css\?v=1"/);
-  assert.match(app, /script\.src = "bom-higher-lower\.js\?v=1"/);
+  assert.match(app, /script\.src = "bom-higher-lower\.js\?v=2"/);
 });
 
 test("pool query is bounded, read-only and counts independent raters", () => {
@@ -40,7 +40,10 @@ test("game freezes returned snapshots and avoids weak or repeated comparisons", 
   assert.match(game, /localStorage\.setItem\(bestKey\(\)/);
   assert.match(game, /data-hl-guess="higher"/);
   assert.match(game, /data-hl-guess="lower"/);
-  assert.match(game, /independent rater/);
+  assert.match(game, /community ratings/);
+  assert.match(game, /row\.rounded_average/);
+  assert.match(game, /row\.rating_count_band/);
+  assert.doesNotMatch(game, /row\.average_rating|row\.rating_count\b/);
   assert.match(game, /openHigherLowerItem/);
 });
 

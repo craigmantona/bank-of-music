@@ -86,7 +86,7 @@ test("disabled Discover startup does not load Bond assets or make Bond data call
   assert.doesNotMatch(discover, /fetch\("bond-007\.json/);
   assert.match(app, /if \(!isBondFeatureEnabled\(\) \|\| !currentUser\) return false/);
   assert.match(app, /style\.href = "bom-bond\.css\?v=1"/);
-  assert.match(app, /script\.src = "bom-bond\.js\?v=2"/);
+  assert.match(app, /script\.src = "bom-bond\.js\?v=3"/);
   assert.equal(/<script[^>]+bom-bond\.js/.test(html), false);
   assert.equal(/<link[^>]+bom-bond\.css/.test(html), false);
 });
@@ -104,7 +104,7 @@ test("rating flow reuses canonical user-scoped persistence and safe community vi
 });
 
 test("experience provides progress, ranking, unrated and film-year controls", () => {
-  for (const pattern of [/of \$\{films\.length\} official themes rated/, /data-bond-filter="unrated"/, /value="ranking">My ranking/, /value="community">Community ranking/, /data-bond-year/, /Community ranking unavailable/]) assert.match(bond, pattern);
+  for (const pattern of [/of \$\{films\.length\} official themes rated/, /data-bond-filter="unrated"/, /value="ranking">My ranking/, /value="community">Community ranking/, /data-bond-year/, /Awaiting 3 community ratings/]) assert.match(bond, pattern);
   assert.match(bond, /Official Eon films only/);
   assert.match(bond, /bonus tracks are labelled/i);
   assert.match(bond, /function updateProgress\(\)/);
