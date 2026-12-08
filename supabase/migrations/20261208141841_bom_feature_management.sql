@@ -187,7 +187,7 @@ revoke all on function
   public.get_bom_admin_christmas_number_one_release(smallint),
   public.get_bom_feature_states(),
   public.set_bom_feature_state(text, text)
-  from public, anon, authenticated;
+  from public, anon, authenticated, service_role;
 grant execute on function public.get_bom_feature_states() to anon, authenticated;
 grant execute on function
   public.admin_set_bom_christmas_number_one_year(smallint, text, uuid, text),

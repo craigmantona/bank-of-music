@@ -1414,6 +1414,95 @@ test("community rating membership gates two-account scores across public project
   });
 });
 
+test("late seasonal migrations preserve existing privacy access and keep competition internals private", async (t) => {
+  const db = await fixtureDatabase();
+  t.after(() => db.close());
+  await db.exec(additiveMigration);
+  await db.exec(restrictiveMigration);
+  await db.exec(readFileSync(new URL("../migrations/20261208123733_member_community_ratings.sql", import.meta.url), "utf8"));
+
+  const manifest = JSON.parse(readFileSync(new URL("../../christmas-100.json", import.meta.url), "utf8"));
+  await db.exec(`
+    alter table public.canonical_recordings add column musicbrainz_recording_id text;
+    alter table public.canonical_recordings add column source_metadata jsonb;
+    alter default privileges for role postgres in schema private
+      grant execute on functions to anon, authenticated, service_role;
+  `);
+  await db.query(`
+    insert into public.canonical_recordings(id, title, artist, musicbrainz_recording_id, source_metadata)
+    select gen_random_uuid(), track->>'title', track->>'artist', track->>'musicbrainzRecordingId',
+      '{"seed":"christmas_special_verified_import"}'
+    from jsonb_array_elements($1::jsonb) as track
+  `, [JSON.stringify(manifest.tracks)]);
+
+  const guest = (sql, params) => asRole(db, "anon", null, sql, params);
+  const member = (sql) => withinRole(db, "authenticated", USERS.one, async () => {
+    await db.query("select set_config('request.headers', $1, true)", ['{"x-bom-community-ratings":"2"}']);
+    return db.query(sql);
+  });
+  const schemaAccess = async () => (await db.query(`
+    select nspacl::text as acl,
+      has_schema_privilege('anon', oid, 'USAGE') as guest,
+      has_schema_privilege('authenticated', oid, 'USAGE') as member,
+      has_schema_privilege('service_role', oid, 'USAGE') as service
+    from pg_namespace where nspname = 'private'
+  `)).rows[0];
+  const existingPaths = async () => ({
+    guestCharts: (await guest("select item_id from album_rating_charts order by item_id")).rows,
+    memberCharts: (await member("select item_id from album_rating_charts order by item_id")).rows,
+    personalRatings: (await member("select rating::int from my_song_ratings order by rating")).rows,
+    historical: (await member("select personal_rating from get_historical_chart_entry_rating_summaries(array[2::bigint])")).rows,
+    profile: (await guest("select handle from public_member_profiles where id=$1", [USERS.one])).rows,
+    privateByDefault: (await guest("select * from get_public_profile_top_albums($1)", [USERS.one])).rows
+  });
+  const beforeAccess = await schemaAccess();
+  assert.ok(beforeAccess.guest && beforeAccess.member && beforeAccess.service);
+  const beforePaths = await existingPaths();
+  assert.ok(beforePaths.memberCharts.length > beforePaths.guestCharts.length);
+  assert.ok(beforePaths.personalRatings.length > 0);
+  assert.ok(beforePaths.profile.length > 0);
+  assert.deepEqual(beforePaths.historical, [{ personal_rating: 9 }]);
+  const beforeRatings = await rawRatingSnapshot(db);
+  const beforeProfiles = await privateProfileMetadataSnapshot(db);
+
+  for (const [name, path] of [
+    ["competition", "../migrations/20261119120000_bom_christmas_number_one.sql"],
+    ["feature management", "../migrations/20261208141841_bom_feature_management.sql"]
+  ]) {
+    await db.exec(readFileSync(new URL(path, import.meta.url), "utf8"));
+    assert.deepEqual(await schemaAccess(), beforeAccess, `${name} must preserve the shared schema ACL`);
+    assert.deepEqual(await existingPaths(), beforePaths, `${name} must preserve existing rating routes`);
+    await member("select * from set_historical_chart_entry_rating(1::bigint, 7::smallint)");
+    await assert.rejects(member("select private.christmas_number_one_results(2026::smallint)"), /permission denied/);
+    await assert.rejects(member("select public.get_bom_admin_christmas_number_one_results(2026::smallint, false, 'leader')"), /administrator access/);
+    await assert.rejects(guest("select public.get_bom_christmas_number_one_state(2026::smallint)"), /permission denied/);
+    assert.deepEqual((await db.query(`
+      select r.rolname, p.proname
+      from pg_roles r cross join pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where r.rolname in ('anon', 'authenticated', 'service_role')
+        and n.nspname = 'private'
+        and (position('christmas_number_one' in p.proname) > 0 or p.proname = 'require_bom_admin')
+        and has_function_privilege(r.oid, p.oid, 'EXECUTE')
+    `)).rows, [], `${name} must deny direct API role access to private competition functions`);
+    assert.deepEqual((await db.query(`
+      select r.rolname, c.relname
+      from pg_roles r cross join pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where r.rolname in ('anon', 'authenticated', 'service_role')
+        and n.nspname = 'public' and c.relkind = 'r'
+        and position('christmas_number_one_' in c.relname) = 1
+        and has_table_privilege(r.oid, c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+    `)).rows, [], `${name} must deny direct API role access to competition tables`);
+  }
+
+  assert.deepEqual((await guest("select public.get_bom_feature_states() as states")).rows,
+    [{ states: { "christmas-top-100": "live" } }]);
+  await assert.rejects(member("select public.set_bom_feature_state('christmas-number-one', 'hidden')"), /administrator access/);
+  assert.deepEqual((await asRole(db, "authenticated", USERS.admin,
+    "select public.set_bom_feature_state('christmas-number-one', 'hidden') as state")).rows, [{ state: "hidden" }]);
+  assert.deepEqual(await rawRatingSnapshot(db), beforeRatings);
+  assert.deepEqual(await privateProfileMetadataSnapshot(db), beforeProfiles);
+});
+
 test("rating privacy migration fails closed on platform-owned public objects", async () => {
   const db = await fixtureDatabase({ supabaseAdminPublicObject: true });
   await db.exec(additiveMigration);
