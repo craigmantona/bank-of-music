@@ -26,10 +26,10 @@
     const awaitingCommunity = label === "Community" && !available;
     const countText = countBand ? ` from ${countBand} community ratings` : "";
     const title = label === "Community"
-      ? available ? `${number.toFixed(1)} out of 10${countText}` : "Community score appears after 3 members rate this"
+      ? available ? `${number.toFixed(1)} out of 10${countText}` : "More ratings are needed for a community score"
       : "";
     const visibleLabel = label === "Community" && countBand ? `${label} · ${countBand} ratings` : label;
-    return `<span class="bom-v1-rating-score"${title ? ` title="${escapeHtml(title)}"` : ""}><small>${escapeHtml(visibleLabel)}</small>${awaitingCommunity ? "<strong>3 ratings needed</strong>" : `<strong>${available ? number.toFixed(label === "You" ? 0 : 1) : "—"}</strong><span>/ 10</span>`}</span>`;
+    return `<span class="bom-v1-rating-score"${title ? ` title="${escapeHtml(title)}"` : ""}><small>${escapeHtml(visibleLabel)}</small>${awaitingCommunity ? "<strong>More ratings needed</strong>" : `<strong>${available ? number.toFixed(label === "You" ? 0 : 1) : "—"}</strong><span>/ 10</span>`}</span>`;
   }
 
   function albumCard(item) {

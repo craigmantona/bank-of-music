@@ -42,7 +42,7 @@
     if (!rows.length) {
       return window.BOMUI.SectionState({
         title: "Awaiting more community ratings.",
-        message: `The chart appears once at least 3 members have rated ${type === "albums" ? "an album" : "a track"}.`
+        message: `The chart appears when enough members have rated ${type === "albums" ? "an album" : "a track"}.`
       });
     }
     return `<div class="bom-v1-chart-list" aria-label="Top ${type === "albums" ? "albums" : "tracks"}">${rows.slice(0, 10).map((row, index) => chartRow(row, index, type)).join("")}</div>`;

@@ -69,6 +69,10 @@ async function fixtureDatabase({
       select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
     $$;
 
+    create function auth.jwt() returns jsonb language sql stable as $$
+      select nullif(current_setting('request.jwt.claims', true), '')::jsonb
+    $$;
+
     create sequence public.profiles_member_number_seq;
     create table public.profiles (
       id uuid primary key,
@@ -1293,6 +1297,103 @@ test("rating privacy migrations publish only safe aggregates and enforce role is
   assert.ok(anonSequenceUsage.every((row) => row.allowed === false));
 
   await db.close();
+});
+
+
+test("community rating membership gates two-account scores across public projections", async (t) => {
+  const db = await fixtureDatabase();
+  t.after(() => db.close());
+  await db.exec(additiveMigration);
+  await db.exec(restrictiveMigration);
+  const before = await rawRatingSnapshot(db);
+  const migration = readFileSync(
+    new URL("../migrations/20261208123733_member_community_ratings.sql", import.meta.url),
+    "utf8"
+  );
+  await db.exec(migration);
+  await db.exec("revoke usage on schema private from anon");
+  await db.exec(`
+    insert into public.search_catalogue_projection (
+      search_key, result_type, local_id, title, artist,
+      normalised_title, normalised_artist, normalised_artist_title, normalised_title_artist
+    ) values ('album:2', 'album', 2, 'Small Album', 'Artist B',
+      'small album', 'artist b', 'artist b small album', 'small album artist b')
+  `);
+
+  assert.deepEqual(await rawRatingSnapshot(db), before);
+
+  const guest = (sql) => asRole(db, "anon", null, sql);
+  const member = (sql) => asRole(db, "authenticated", USERS.three, sql);
+  const albums = "select album_id, rounded_average::float8 as average, rating_count_band as band from community_album_rating_summaries order by album_id";
+  const charts = "select item_id, rating_count_band from album_rating_charts order by item_id";
+  const tracks = "select distinct rating_key, rating_count_band from community_song_rating_summaries order by rating_key";
+  const trackCharts = "select item_id, rating_count_band from song_rating_charts where item_id = 3";
+  const discover = "select discover_rounded_average, discover_rating_count_band from discover_album_catalogue where id = 2";
+  const historical = "select community_rounded_average, community_rating_count_band, personal_rating from get_historical_chart_entry_rating_summaries(array[2::bigint])";
+  const search = "select community_rating_count_band from search_catalogue('Small Album', 20) where result_type = 'album' and local_id = 2";
+  const quickRate = "select get_quick_rate_year('bom-tracks', 2001) payload";
+
+  assert.deepEqual((await guest(albums)).rows, [{ album_id: 1, average: 8, band: "3–5" }]);
+  assert.deepEqual((await member(albums)).rows, [
+    { album_id: 1, average: 8, band: "2–5" },
+    { album_id: 2, average: 8, band: "2–5" }
+  ]);
+  assert.deepEqual((await guest(charts)).rows.map((row) => row.item_id), [1]);
+  assert.deepEqual((await member(charts)).rows.map((row) => row.item_id), [1, 2]);
+  assert.deepEqual((await guest(tracks)).rows.map((row) => row.rating_key), ["canonical:" + CANONICAL]);
+  assert.deepEqual((await member(tracks)).rows.map((row) => row.rating_key), ["canonical:" + CANONICAL, "song:3"]);
+  assert.deepEqual((await guest(trackCharts)).rows, []);
+  assert.deepEqual((await member(trackCharts)).rows, [{ item_id: 3, rating_count_band: "2–5" }]);
+  assert.equal((await guest(discover)).rows[0].discover_rounded_average, null);
+  assert.equal((await member(discover)).rows[0].discover_rating_count_band, "2–5");
+  assert.equal((await guest(historical)).rows[0].community_rounded_average, null);
+  assert.equal((await member(historical)).rows[0].community_rating_count_band, "2–5");
+  assert.equal((await member(historical)).rows[0].personal_rating, null);
+  const historicalOwner = await asRole(db, "authenticated", USERS.one, historical);
+  assert.equal(historicalOwner.rows[0].personal_rating, 9);
+  assert.equal((await guest(search)).rows[0].community_rating_count_band, null);
+  assert.equal((await member(search)).rows[0].community_rating_count_band, "2–5");
+  await assert.rejects(guest(quickRate), /permission denied/);
+  assert.equal((await member(quickRate)).rows[0].payload.entries.find(row => row.id === 3).community_rating_count_band, "2–5");
+
+  assert.deepEqual(
+    (await asRole(db, "authenticated", null, albums)).rows,
+    (await guest(albums)).rows
+  );
+  await withinRole(db, "authenticated", USERS.three, async () => {
+    await db.query("select set_config('request.jwt.claims', $1, true)", ['{"is_anonymous":true}']);
+    assert.equal((await db.query(albums)).rows.length, 1);
+    assert.equal((await db.query(albums)).rows[0].band, "3–5");
+  });
+  assert.deepEqual(
+    (await asRole(db, "service_role", null, albums)).rows,
+    (await guest(albums)).rows
+  );
+  await assert.rejects(member("select guest_eligible from community_album_rating_summaries"), /does not exist/);
+  await assert.rejects(guest("select rating from ratings"), /permission denied/);
+  assert.deepEqual((await member("select rating::int from ratings where album_id=2")).rows, []);
+  assert.deepEqual((await asRole(db, "authenticated", USERS.one, "select rating::int from ratings where album_id=2")).rows, [{ rating: 9 }]);
+  assert.equal((await asRole(db, "authenticated", USERS.admin, "select rating from ratings where album_id=2")).rows.length, 2);
+
+  // Write through existing owner permissions and cross both publication boundaries.
+  await withinRole(db, "authenticated", USERS.three, async () => {
+    await db.query("insert into ratings (user_id, album_id, rating) values ($1, 2, 10)", [USERS.three]);
+    assert.deepEqual((await db.query(albums)).rows.at(-1), { album_id: 2, average: 8.5, band: "2–5" });
+    await db.exec("set local role anon");
+    assert.deepEqual((await db.query(albums)).rows.at(-1), { album_id: 2, average: 8.5, band: "3–5" });
+  });
+  await withinRole(db, "authenticated", USERS.two, async () => {
+    await db.exec("delete from ratings where album_id = 2; delete from song_ratings where song_id = 3");
+    assert.equal((await db.query(albums)).rows.length, 1);
+    assert.equal((await db.query(trackCharts)).rows.length, 0);
+  });
+  // Removing the third account leaves two accounts across multiple occurrences.
+  await withinRole(db, "authenticated", USERS.three, async () => {
+    await db.exec("delete from song_ratings where song_id = 2");
+    assert.equal((await db.query(tracks)).rows.length, 2);
+    await db.exec("set local role anon");
+    assert.equal((await db.query(tracks)).rows.length, 0);
+  });
 });
 
 test("rating privacy migration fails closed on platform-owned public objects", async () => {

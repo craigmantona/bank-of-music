@@ -31,8 +31,8 @@ test('catalogue projection is scoped by release year and returns rating evidence
 
 test('rated and unrated catalogue tracks remain selectable and rateable', () => {
   assert.match(app, /Community \$\{communityAverage\.toFixed\(1\)\}/);
-  assert.match(app, /Awaiting 3 Ratings/);
-  assert.match(app, /Community scores start at 3 members/);
+  assert.match(app, /Awaiting More Ratings/);
+  assert.match(app, /Community scores need more ratings/);
   assert.match(app, /buildCompactTrackRatingControl\(song\.id, rating\)/);
   assert.match(app, /data-quick-expand/);
   assert.match(css, /\.bom-v1-quick-section-title/);

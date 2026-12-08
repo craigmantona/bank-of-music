@@ -260,10 +260,10 @@ test("public community consumers render only rounded scores and count bands", ()
   assert.match(publicSources, /rating_count_band|countBand/);
   assert.doesNotMatch(publicSources, /\baverage_rating\b|\brating_count\b/);
   assert.match(charts, /Rounded to the nearest 0\.5 · counts shown in bands/);
-  assert.match(ratings, /3 ratings needed/);
-  assert.match(discover, /Awaiting 3 community ratings/);
-  assert.match(app, /Awaiting 3 community ratings for this artist's songs/);
-  assert.match(app, /Awaiting 3 community ratings for this artist's albums/);
+  assert.match(ratings, /More ratings needed/);
+  assert.match(discover, /Awaiting more community ratings/);
+  assert.match(app, /Awaiting more community ratings for this artist's songs/);
+  assert.match(app, /Awaiting more community ratings for this artist's albums/);
 });
 
 test("public profile links preserve existing dotted and 24-character handles", () => {
@@ -298,6 +298,6 @@ test("Discover startup adds no aggregate request fan-out", () => {
 });
 
 test("the secure frontend transition has a fresh production cache key", () => {
-  assert.match(index, /<script src="app\.js\?v=200&/);
+  assert.match(index, /<script src="app\.js\?v=201&/);
   assert.doesNotMatch(index, /<script src="app\.js\?v=199&/);
 });

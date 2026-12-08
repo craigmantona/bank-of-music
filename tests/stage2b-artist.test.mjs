@@ -12,8 +12,8 @@ const [html, app, artist, styles] = await Promise.all([
 
 test("Stage 2B loads only with the opt-in Stage 1 presentation", () => {
   assert.match(html, /get\("ui"\) !== "legacy"/);
-  assert.match(html, /bom-album\.js\?v=11/);
-  assert.match(html, /bom-artist\.js\?v=12/);
+  assert.match(html, /bom-album\.js\?v=12/);
+  assert.match(html, /bom-artist\.js\?v=13/);
   assert.match(app, /if \(isStageOnePresentation\(\)\)[\s\S]*renderStageOneArtist/);
 });
 
@@ -44,8 +44,8 @@ test("Discography supports release, community and personal ordering", () => {
   assert.match(artist, /value="personal">Highest personally rated/);
   assert.match(artist, /data-library-type="album"/);
   assert.match(artist, /data-artist-album-index/);
-  assert.match(artist, /Awaiting 3 ratings/);
-  assert.match(artist, /at least 3 members rate them/);
+  assert.match(artist, /Awaiting more ratings/);
+  assert.match(artist, /as more members rate them/);
 });
 
 test("only admins can exclude uncatalogued MusicBrainz albums from artist cards", () => {

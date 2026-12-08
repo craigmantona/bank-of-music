@@ -55,7 +55,7 @@ function albumDetail(trackCount) {
 test("Stage 2A remains opt-in and loads after the approved foundation", () => {
   assert.match(html, /get\("ui"\) !== "legacy"/);
   assert.match(html, /foundationScript\.addEventListener\("load"/);
-  assert.match(html, /bom-album\.js\?v=11/);
+  assert.match(html, /bom-album\.js\?v=12/);
   assert.match(app, /if \(isStageOnePresentation\(\)\)/);
 });
 
@@ -108,8 +108,8 @@ test("low-data community scores explain the threshold without hiding personal ra
     }]
   });
 
-  assert.match(output, /Awaiting 3 community ratings/);
-  assert.match(output, /Awaiting 3 ratings/);
+  assert.match(output, /Awaiting more community ratings/);
+  assert.match(output, /Awaiting more ratings/);
   assert.match(output, /data-personal-album>9 \/ 10/);
   assert.match(output, /data-personal-track>8 \/ 10/);
   assert.doesNotMatch(output, /No community ratings|Be the first/);
@@ -128,7 +128,7 @@ test("low-data community scores explain the threshold without hiding personal ra
     tracks: []
   });
   assert.match(externalOutput, /Community rating unavailable/);
-  assert.doesNotMatch(externalOutput, /Awaiting 3 community ratings/);
+  assert.doesNotMatch(externalOutput, /Awaiting more community ratings/);
 });
 
 test("People Watching discovery detail keeps its 19 release tracks and never adopts orphan catalogue songs", () => {

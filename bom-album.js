@@ -33,7 +33,7 @@
   }
 
   function communityRating(rating, { eligible = true } = {}) {
-    if (!rating || !Number.isFinite(rating.average)) return `<span class="bom-v1-rating-empty">${eligible ? "Awaiting 3 community ratings" : "Community rating unavailable"}</span>`;
+    if (!rating || !Number.isFinite(rating.average)) return `<span class="bom-v1-rating-empty">${eligible ? "Awaiting more community ratings" : "Community rating unavailable"}</span>`;
     return `<strong>${rating.average.toFixed(1)}</strong><span>/ 10</span>${rating.countBand ? `<small>${escapeHtml(rating.countBand)} community ratings</small>` : ""}`;
   }
 
@@ -43,7 +43,7 @@
       <div class="track-col-number">${escapeHtml(track.number)}</div>
       <div class="track-col-title"><button type="button" class="bom-v1-track-open" data-library-type="song" data-song-id="${escapeHtml(track.songId || "")}" aria-label="Open ${escapeHtml(track.title)}"><strong>${escapeHtml(track.title)}</strong>${track.isManual ? '<small>Manual track</small>' : ""}</button><span class="spotify-now-playing-status" data-spotify-now-playing-status role="status" aria-live="polite" aria-atomic="true" aria-hidden="true"><span class="spotify-now-playing-equaliser" aria-hidden="true"><span></span><span></span><span></span></span><span data-spotify-playback-label>Now Playing</span></span>${track.artistControlHtml ? `<small class="bom-v1-track-artists">${track.artistControlHtml}</small>` : ""}</div>
       <div class="bom-v1-track-time" data-label="Time">${duration(track.durationMs)}</div>
-      <div class="track-col-average" data-label="Community" ${track.community ? `title="${escapeHtml(track.community.countBand)} community ratings" aria-label="${track.community.average.toFixed(1)} out of 10 from ${escapeHtml(track.community.countBand)} community ratings"` : track.songId ? 'title="Community score appears after 3 members rate this track" aria-label="Awaiting 3 community ratings"' : 'aria-label="Community rating unavailable"'}>${track.community ? `<strong>${track.community.average.toFixed(1)}</strong><span> / 10</span>` : track.songId ? "Awaiting 3 ratings" : "Unavailable"}</div>
+      <div class="track-col-average" data-label="Community" ${track.community ? `title="${escapeHtml(track.community.countBand)} community ratings" aria-label="${track.community.average.toFixed(1)} out of 10 from ${escapeHtml(track.community.countBand)} community ratings"` : track.songId ? 'title="More ratings are needed for a community score" aria-label="Awaiting more community ratings"' : 'aria-label="Community rating unavailable"'}>${track.community ? `<strong>${track.community.average.toFixed(1)}</strong><span> / 10</span>` : track.songId ? "Awaiting more ratings" : "Unavailable"}</div>
       <div class="track-col-your-rating${track.personal !== null ? " has-rating" : ""}" data-label="You"><span class="bom-v1-track-rating-slot">${track.ratingControlHtml || `<span class="bom-v1-track-personal-value">${track.personal !== null ? `<strong>${track.personal}</strong><span> / 10</span>` : "—"}</span>`}</span></div>
       <div class="track-col-actions">
         ${track.spotifyControlHtml || '<span class="track-spotify-link is-unavailable" aria-disabled="true">Spotify link unavailable</span>'}
