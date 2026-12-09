@@ -4,7 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 
 const root = new URL("..", import.meta.url);
-const [manifest, config, app, discover, bond, css, foundation, html, build] = await Promise.all([
+const [manifest, config, app, discover, bond, css, foundation, html, build, features] = await Promise.all([
   readFile(new URL("../bond-007.json", import.meta.url), "utf8").then(JSON.parse),
   readFile(new URL("../config.js", import.meta.url), "utf8"),
   readFile(new URL("../app.js", import.meta.url), "utf8"),
@@ -13,7 +13,8 @@ const [manifest, config, app, discover, bond, css, foundation, html, build] = aw
   readFile(new URL("../bom-bond.css", import.meta.url), "utf8"),
   readFile(new URL("../bom-foundation.css", import.meta.url), "utf8"),
   readFile(new URL("../index.html", import.meta.url), "utf8"),
-  readFile(new URL("../scripts/build-cloudflare-pages.sh", import.meta.url), "utf8")
+  readFile(new URL("../scripts/build-cloudflare-pages.sh", import.meta.url), "utf8"),
+  readFile(new URL("../bom-feature-management.js", import.meta.url), "utf8")
 ]);
 
 test("manifest contains exactly the 25 official Eon films in chronological order", () => {
@@ -47,9 +48,8 @@ test("catalogue matches are canonical, unique and do not invent Spotify IDs", ()
   assert([...manifest.films, ...manifest.bonusTracks].every(row => row.spotifyId === ""));
 });
 
-test("feature and verified launch announcement are enabled without inventing Bond 26 metadata", () => {
+test("the verified launch announcement is retained without inventing Bond 26 metadata", () => {
   assert.match(config, /BOM_BOND_FEATURE = Object\.freeze/);
-  assert.match(config, /enabled: true/);
   assert.match(config, /nextBondActor: "Robert Pattinson"/);
   assert.match(config, /officialAnnouncementDate: "2026-11-16"/);
   assert.match(config, /officialAnnouncementSource: "https:\/\/www\.007\.com\/robert-pattinson-is-the-new-james-bond\/"/);
@@ -68,7 +68,10 @@ function renderDiscover(enabled) {
     BOMPresentationBridge: {}, addEventListener() {}, setTimeout() {}, clearTimeout() {},
     history: { state: null, replaceState() {}, pushState() {} }, location: { href: "https://example.test" }
   };
-  vm.runInNewContext(discover, { window, document, URL, Math, Date, Intl, Set, Map, matchMedia: () => ({ matches: true }), clearTimeout() {}, setTimeout() {} });
+  const context = { window, document, URL, Math, Date, Intl, Set, Map, matchMedia: () => ({ matches: true }), clearTimeout() {}, setTimeout() {} };
+  vm.runInNewContext(features, context);
+  window.BOMFeatures.replace({ "james-bond-special": enabled ? "live" : "hidden" });
+  vm.runInNewContext(discover, context);
   return window.BOMDiscoverUI.render({ authenticated: true, groups: [], general: [] });
 }
 
@@ -84,9 +87,9 @@ test("disabled flag produces no card, while activation inserts it above Quick Ra
 
 test("disabled Discover startup does not load Bond assets or make Bond data calls", () => {
   assert.doesNotMatch(discover, /fetch\("bond-007\.json/);
-  assert.match(app, /if \(!isBondFeatureEnabled\(\) \|\| !currentUser\) return false/);
-  assert.match(app, /style\.href = "bom-bond\.css\?v=1"/);
-  assert.match(app, /script\.src = "bom-bond\.js\?v=4"/);
+  assert.match(app, /const mode = ratingFeatureMode\("james-bond-special", preview\);\s*if \(mode === "hidden"\) return false/);
+  assert.match(app, /style\.href = "bom-bond\.css\?v=2"/);
+  assert.match(app, /script\.src = "bom-bond\.js\?v=5"/);
   assert.equal(/<script[^>]+bom-bond\.js/.test(html), false);
   assert.equal(/<link[^>]+bom-bond\.css/.test(html), false);
 });

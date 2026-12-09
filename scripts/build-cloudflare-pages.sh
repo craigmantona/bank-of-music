@@ -17,6 +17,7 @@ for file in \
   historical-uk-number-ones-cover-art.json \
   logo.jpeg \
   bom-email-announcements.js \
+  bom-feature-management.js \
   bom-admin-catalogue.js \
   bom-album.js \
   bom-artist-hero.js \

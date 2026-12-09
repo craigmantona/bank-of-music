@@ -285,7 +285,7 @@ test("replacing Discover on account changes rebinds album navigation and discard
   vm.runInContext(`
     let recommendationsList = first;
     let profileModal = null, selectedItemDetail = null, selectedItem = null;
-    let christmasNumberOneAdminPreview = null, christmasNumberOnePublicSync = null;
+    let christmasNumberOneAdminPreview = null, featureStatesRequest = null, featureStatesLoadedAt = 0;
     let globalAlbumCharts = null, ageAlbumCharts = null;
     let lastTrackRatingInteractionAt = 0, lastMusicProviderInteractionAt = 0;
     let allAlbums = [{ id: 7, title: "Fixture record" }];

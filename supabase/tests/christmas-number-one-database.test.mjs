@@ -201,3 +201,100 @@ test("Christmas Eve reveal, deterministic tied ranks, archive and year rollover 
   assert.equal(rollover.phase, "disabled");
   assert.equal(rollover.votingApproved, false);
 });
+
+test("Feature Management preserves the Soundtracks flag, ratings, official votes and published winners", async () => {
+  const management = readFileSync(new URL("../migrations/20261208141841_bom_feature_management.sql", import.meta.url), "utf8");
+  const release = readFileSync(new URL("../operations/future-public-launch/20261119123000_bom_christmas_number_one_public_permissions.sql", import.meta.url), "utf8");
+  const privacy = readFileSync(new URL("../migrations/20261126091532_enforce_rating_profile_privacy.sql", import.meta.url), "utf8");
+
+  await db.exec(`
+    grant usage on schema auth to authenticated;
+    create table auth.users(id uuid primary key);
+    insert into auth.users select id from public.profiles;
+    create table public.feature_settings (
+      feature_key text primary key,
+      enabled boolean not null default false,
+      updated_at timestamptz not null default timezone('utc', now()),
+      updated_by uuid references auth.users(id) on delete set null
+    );
+    insert into public.feature_settings(feature_key, enabled) values ('classic-film-soundtracks', true);
+    alter table public.feature_settings enable row level security;
+    grant select on public.feature_settings to anon, authenticated;
+    create policy "Feature settings are publicly readable" on public.feature_settings for select using (true);
+    create table public.song_ratings(user_id uuid not null, canonical_song_id uuid not null, rating int not null,
+      primary key (user_id, canonical_song_id));
+    alter table public.song_ratings enable row level security;
+    grant select, insert on public.song_ratings to authenticated;
+    create policy "Own ratings" on public.song_ratings to authenticated
+      using (user_id = auth.uid()) with check (user_id = auth.uid());
+  `);
+  await db.exec(privacy.slice(privacy.indexOf("create or replace function private.is_bom_admin()"), privacy.indexOf("-- Replace the accumulated")));
+  await db.exec(management);
+
+  const get = user => asUser(user, "select public.get_bom_feature_states() result").then(result => result.rows[0].result);
+  const set = (user, feature, state) => asUser(user, "select public.set_bom_feature_state($1,$2)", [feature, state]);
+  const setCompetition = state => set(ADMIN, "christmas-number-one", state);
+  const stateFor = year => asUser(MEMBER, "select public.get_bom_christmas_number_one_state($1) result", [year]).then(result => result.rows[0].result);
+  const archive = () => asUser(MEMBER, "select public.get_bom_christmas_number_one_archive() result").then(result => result.rows[0].result);
+  const voteCount = () => db.query("select count(*)::int count from public.christmas_number_one_votes").then(result => result.rows[0].count);
+
+  assert.deepEqual(await get(ADMIN), { "christmas-top-100": "live", "christmas-number-one": "admin_preview", "james-bond-special": "hidden" });
+  assert.deepEqual(await get(MEMBER), { "christmas-top-100": "live" });
+  assert.deepEqual((await asUser(MEMBER, "select feature_key, enabled from public.feature_settings")).rows,
+    [{ feature_key: "classic-film-soundtracks", enabled: true }]);
+  await asUser(ADMIN, "update public.feature_settings set enabled=false where feature_key='classic-film-soundtracks'");
+  assert.equal((await asUser(MEMBER, "select enabled from public.feature_settings")).rows[0].enabled, false);
+  await assert.rejects(asUser(MEMBER, "select state from public.feature_settings"), /permission denied/i);
+  await assert.rejects(set(MEMBER, "christmas-top-100", "hidden"), /administrator access/i);
+  await assert.rejects(set(ADMIN, "classic-film-soundtracks", "archived"), /unsupported feature/i);
+  await assert.rejects(set(ADMIN, "christmas-top-100", "invalid"), /unsupported feature/i);
+  await assert.rejects(asUser(MEMBER, "select public.get_bom_admin_christmas_number_one_release(2026::smallint)"), /administrator access/i);
+  await assert.rejects(asUser(MEMBER, "select public.get_bom_admin_christmas_number_one_preview(2026::smallint)"), /administrator access/i);
+  await assert.rejects(setCompetition("live"), /requires approved public RPC grants/i);
+  await assert.rejects(vote(MEMBER, 2026, candidates[0]), /permission denied/i);
+
+  await db.exec(release);
+  await clock("2027-12-10T12:00:00Z");
+  await assert.rejects(setCompetition("live"), /approve voting for the current UK year/i);
+
+  await clock("2026-12-10T12:00:00Z");
+  await setCompetition("live");
+  await assert.rejects(asUser(MEMBER, "select private.cast_bom_christmas_number_one_vote(2026::smallint,$1::uuid)", [candidates[0]]), /permission denied/i);
+  await assert.rejects(vote(MEMBER, 2025, candidates[0]), /unavailable for that year/i);
+  const countBefore = await voteCount();
+  const recording = candidates[1];
+  await asUser(MEMBER, "insert into public.song_ratings values ($1,$2,9)", [MEMBER, recording]);
+  await vote(MEMBER, 2026, candidates[0]);
+  assert.equal(await voteCount(), countBefore);
+  assert.equal((await stateFor(2026)).results, null);
+  assert.equal((await stateFor(2026)).selectedCandidateId, candidates[0]);
+  await set(ADMIN, "christmas-top-100", "hidden");
+  await vote(MEMBER, 2026, recording);
+  assert.equal((await stateFor(2026)).selectedCandidateId, recording);
+  await set(ADMIN, "christmas-top-100", "live");
+
+  const before = await db.query("select result_snapshot from public.christmas_number_one_years where year=2025");
+  for (const mode of ["hidden", "admin_preview", "archived"]) {
+    await setCompetition(mode);
+    await assert.rejects(vote(MEMBER, 2026, candidates[0]), /voting is unavailable/i);
+    assert.equal((await stateFor(2026)).selectedCandidateId, undefined);
+    if (mode === "archived") {
+      assert.equal((await stateFor(2026)).phase, "archived");
+      assert.deepEqual((await stateFor(2025)).results, before.rows[0].result_snapshot);
+      assert.equal((await archive())[0].year, 2025);
+    } else {
+      assert.equal((await stateFor(2026)).phase, "disabled");
+      assert.deepEqual(await archive(), []);
+    }
+  }
+  await setCompetition("live");
+  assert.equal((await stateFor(2026)).selectedCandidateId, recording);
+  assert.equal(await voteCount(), countBefore);
+  assert.equal((await asUser(MEMBER, "select rating from public.song_ratings where canonical_song_id=$1", [recording])).rows[0].rating, 9);
+  assert.deepEqual(await db.query("select result_snapshot from public.christmas_number_one_years where year=2025"), before);
+
+  await clock("2027-01-01T00:00:00Z");
+  await setCompetition("archived");
+  assert.equal((await archive())[0].year, 2025);
+  assert.equal((await stateFor(null)).phase, "archived");
+});

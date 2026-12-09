@@ -47,3 +47,8 @@
 @keyframes bondReveal { from { opacity:0; transform:translateY(10px); } }
 @media (max-width:800px) { .bom-007-hero { min-height:430px; grid-template-columns:1fr; gap:25px; padding:70px 22px 38px; text-align:center; } .bom-007-barrel { width:150px; margin:auto; } .bom-007-progress { grid-template-columns:1fr; gap:10px; } .bom-007-controls { align-items:stretch; flex-wrap:wrap; } .bom-007-controls>div { width:100%; } .bom-007-controls button { flex:1; } .bom-007-controls label { flex:1; min-width:0; } .bom-007-controls select { width:100%; min-width:0; } .bom-007-track { grid-template-columns:38px 1fr; gap:12px; padding:23px 0; } .bom-007-rating,.bom-007-unmatched,.bom-007-save-status { grid-column:1/-1; } .bom-007-rating>div { grid-template-columns:repeat(6,1fr); gap:5px; } .bom-007-rating button { min-height:44px; } }
 @media (prefers-reduced-motion:reduce) { .bom-007-hero::after,.bom-007-track { animation:none; } .bom-007-progress-line span { transition:none; } }
+
+.bom-007-mode {
+  padding: .7rem 1rem;
+  font-weight: 700;
+}

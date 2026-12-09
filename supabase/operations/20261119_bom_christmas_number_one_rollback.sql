@@ -1,8 +1,15 @@
 -- REVIEWED ROLLBACK PLAN — DO NOT APPLY AUTOMATICALLY.
--- 1. Set BOM_CHRISTMAS_NUMBER_ONE_FEATURE.enabled=false and deploy that change.
+-- 1. Disable the legacy frontend flag. For Feature Management, use the Admin state control.
 -- 2. Revoke official RPC grants, then export the six Christmas Number 1 tables.
 -- 3. Confirm no required annual result would be lost before running the drops.
 begin;
+do $$
+begin
+  if to_regprocedure('public.set_bom_feature_state(text,text)') is not null then
+    raise exception 'Use Feature Management to disable the competition without deleting its data';
+  end if;
+end;
+$$;
 revoke all on function public.cast_bom_christmas_number_one_vote(smallint, uuid) from public, anon, authenticated;
 revoke all on function public.get_bom_christmas_number_one_state(smallint) from public, anon, authenticated;
 revoke all on function public.get_bom_christmas_number_one_archive() from public, anon, authenticated;

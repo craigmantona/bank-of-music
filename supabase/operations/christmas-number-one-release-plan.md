@@ -1,125 +1,31 @@
-# BOM Christmas Number 1 controlled release plan
+# BOM seasonal feature release
 
-This feature is implemented for review but is not approved for production use. The client flag is `false`, official browser RPCs are revoked, no production annual row is approved, and no production migration or deployment has been performed.
+Feature Management controls Christmas Top 100, Christmas Number 1 and the James Bond Special from Admin. The migration seeds Christmas Top 100 as Live during the existing London December season, Christmas Number 1 as Admin Preview and James Bond Special as Hidden. The intended competition launch state is Live after the release grants and current-year voting approval are in place.
 
-## 2026 timetable
+## Dependencies and release checks
 
-- Voting opens: 1 December 2026 at 00:00 Europe/London (`2026-12-01T00:00:00Z`).
-- Voting closes: the instant 21 December begins in Europe/London (`2026-12-21T00:00:00Z`), so the final displayed voting minute is 20 December at 23:59 UK time.
-- Reveal eligibility begins: 24 December 2026 at 00:00 Europe/London (`2026-12-24T00:00:00Z`).
-- A reveal is never published merely because the date has arrived. An administrator must separately approve the year's immutable result snapshot.
+1. Review the pull request and pass the required GitHub checks. Verify the full browser, database and Edge checks and exercise Discover and Admin at desktop and mobile widths.
+2. Compare the production migration ledger to the reviewed source before applying any migration. Feature Management depends on the Christmas Number 1 schema in `20261119120000` and the restricted admin helper in `20261126091532`. If `20261119120000` is pending, first verify that its seed query selects the 100 canonical IDs from the Christmas Top 100 mapping. The earlier documented catalogue verification is historical evidence.
+3. Confirm whether the original Classic Film Soundtracks work installed `public.feature_settings`. The new migration accepts the original table shape, retains its row and `enabled` value, and limits legacy browser access to that row. Review any schema differences before applying.
+4. Record the deployment identifier, migration ledger and release status. Reconcile the isolated recovery archive against the current production migration ledger. If the archive predates an installed migration, replay that migration on the isolated restore first. Rehearse both pending migrations with the rating-privacy and community-ratings migrations already installed. Compare the shared `private` schema ACL after each migration and verify guest and member charts, owner ratings, historical rating RPCs, and public profile projections. Reconcile candidate IDs, competition object grants, RLS and member/admin access in staging. Verify one user can rate several Christmas tracks and cast or change one official vote, plus hide, archive and reopen the competition with existing data intact.
 
-The database computes these boundaries with `Europe/London`; neither a browser clock nor a deployment time can extend the voting window.
+## Separately approved production sequence
 
-## Safety gates
+1. After explicit approval, apply the pending migrations in order, ending with `20261208141841_bom_feature_management.sql`. The migration leaves the official voting, state and archive browser RPCs revoked. If the previous release granted them, the migration closes that surface and the reviewed grant step must restore it. Validate the settings defaults, SQL wrappers, retained data and private implementation privileges. The competition migration preserves the existing shared `private` schema grants. Competition tables, the audit sequence and internal functions are restricted individually. Stop if a pre-existing schema grant changes.
+2. After explicit deployment approval, deploy the reviewed frontend from protected `main`. Confirm Christmas Top 100 follows the UK December season and Bond is hidden. Verify the Admin-only preview uses the preview vote and tie tables.
+3. After separate public endpoint approval, apply `future-public-launch/20261119123000_bom_christmas_number_one_public_permissions.sql` to the new public wrappers. It grants official vote submission to authenticated members and state/archive reads to browser roles. Verify raw feature tables and the private functions remain outside the browser grant surface.
+4. In **Admin → Feature Management → Christmas Number 1 competition tools**, select the intended year and **Official results and approvals**. With explicit annual approval, choose **Approve annual voting**. Verify the recorded approval, approver and existing audit entry.
+5. With explicit activation approval, set Christmas Number 1 to **Live** in Feature Management. The server requires the launch grants and approval for the current UK year. Verify both Christmas entries appear together in Discover, a signed-in member can change their choice, and standings remain private.
 
-The launch requires four independent controls to agree:
+## Voting and publication
 
-1. the schema exists;
-2. the 2026 annual row has `voting_approved_at` set by a verified administrator;
-3. the official RPC grants have been applied; and
-4. `window.BOM_CHRISTMAS_NUMBER_ONE_FEATURE.enabled` is `true` in a reviewed production build.
+- Voting opens on 1 December at 00:00 and closes when 21 December begins in Europe/London. The final voting minute is 20 December at 23:59. The database clock applies these dates even when activation takes place late.
+- Reveal eligibility begins on 24 December at 00:00 UK time. After voting closes, review the official standings in Admin. If first place is tied, choose one of the tied entries and record a reason of at least 20 characters with separate approval.
+- With explicit reveal approval, choose **Approve Christmas Eve reveal**. Verify the winner, top 10 and annual archive from a member session at or after the reveal time. The published snapshot is permanent.
+- **Archived** opens the published annual winners and results as read-only, including after year rollover. Rating collection archives show read-only catalogue and community data.
 
-Missing any one control keeps official voting unavailable. The admin preview continues to use only the preview vote and preview tie-resolution tables.
+## Non-destructive disable
 
-## Pre-launch verification
+Set the affected feature to **Hidden**, **Admin Preview** or **Archived** in Admin. The competition vote RPC checks the feature state in the vote transaction, including submissions from previously opened tabs. Verify the current setting and confirm the existing ratings, vote rows, candidate pool, published snapshots and audit entries remain. With separate approval, revoke official RPC grants if the incident requires closing the API surface.
 
-Complete these steps before requesting any production approval:
-
-1. Keep the feature flag `false` and PR #31 in draft while review continues.
-2. Run the complete browser regression suite, the Supabase/Edge test suite, the focused Christmas database tests and Supabase database lint against an isolated environment.
-3. Confirm there are exactly 100 active candidates and that every candidate maps to the curated Christmas collection.
-4. Confirm RLS is enabled on all six feature tables and direct table privileges are revoked from `public`, `anon` and `authenticated`.
-5. Confirm an ordinary authenticated user cannot call any admin RPC, read standings, create preview votes or approve a year.
-6. Confirm official vote RPCs remain unavailable before the future launch-permissions file is applied.
-7. Exercise create/change vote, one effective vote per user/year, invalid candidate, year rollover, UK time boundaries, tied first place, deterministic lower-rank ties, reveal gating and immutable published archive tests.
-8. Export the current production schema and back up `profiles` and `canonical_recordings`. Record the backup identifier and restore instructions in the launch record.
-
-## Controlled production activation for 1 December 2026
-
-Each numbered phase requires the corresponding explicit approval below. Do not combine approvals.
-
-### Phase A — schema only
-
-1. Merge through protected `main` only after PR #31 is ready, approved and all required checks pass.
-2. Apply `supabase/migrations/20261119120000_bom_christmas_number_one.sql` through the normal production migration workflow.
-3. Verify the migration imports exactly 100 candidates, enables RLS and leaves the official state, vote and archive RPCs revoked.
-4. Verify existing `ratings`, `song_ratings`, catalogue rows and the existing Christmas Special are unchanged.
-
-At the end of Phase A there is still no public UI and no callable official browser voting endpoint.
-
-### Phase B — configure 2026 while still private
-
-1. From a verified production admin account, call the admin year action for `approve_voting` with year `2026`.
-2. Verify `christmas_number_one_years.voting_approved_at` and the matching `christmas_number_one_admin_audit` entry.
-3. Reconfirm the client flag is still `false` and official RPC grants are still absent.
-
-### Phase C — grant only the reviewed public RPC surface
-
-1. Apply `supabase/operations/future-public-launch/20261119123000_bom_christmas_number_one_public_permissions.sql` through a separately reviewed production change.
-2. Confirm it grants only:
-   - official vote submission to `authenticated`;
-   - state and archive reads to `anon` and `authenticated`.
-3. Confirm no feature table receives a direct browser grant and all admin RPCs still perform the server-side admin check.
-
-### Phase D — client activation and production deployment
-
-1. In a separate release commit, set the default-off client flag to `true`.
-2. Run protected CI again and obtain explicit production deployment approval.
-3. Deploy from protected `main` through the normal Cloudflare production pipeline.
-4. Verify the production commit SHA, sign-in requirement for voting, 100 candidates, listening links, countdown and saved-selection change flow.
-5. Confirm ordinary users cannot see standings or vote totals and confirm preview votes are absent from official turnout.
-6. Record the activation time, operator and verification results.
-
-Prefer completing Phases A–C before 1 December with the client flag off. Schedule Phase D so the UI is ready for the database-enforced opening at 00:00 Europe/London; do not weaken or bypass the server window if deployment is late.
-
-## Voting-period monitoring
-
-- Check error logs, official vote count and distinct voter count without exposing standings.
-- Confirm repeated submissions by the same user update the existing `(year, user_id)` row rather than increasing turnout.
-- Treat any unexpected table grant, admin-RPC access, candidate outside the curated 100 or vote accepted outside the window as a launch-stopping incident.
-- Do not copy preview votes into official votes.
-
-## Close and Christmas Eve reveal
-
-1. At `2026-12-21T00:00:00Z`, verify a new official vote is rejected and an existing vote can no longer be changed.
-2. Review the admin-only results and turnout. Do not expose them publicly before reveal approval and time eligibility.
-3. If first place is tied, select a qualifying tied candidate and record a tie-resolution note of at least 20 characters. Obtain the separate tie-resolution approval before continuing.
-4. Approve the reveal from a verified admin account. This stores the immutable annual result snapshot but does not make it public before 24 December.
-5. After `2026-12-24T00:00:00Z`, verify the winning feature, transparent top 10 and annual archive. Confirm lower-rank ties are labelled and ordered title A–Z.
-6. Never attempt to replace a published snapshot. A correction requires a new, explicitly reviewed data-recovery procedure rather than the normal admin workflow.
-
-## Non-destructive rollback
-
-Use this order for an activation or voting incident:
-
-1. Set the client feature flag back to `false` in a reviewed emergency release and deploy from protected `main`.
-2. Revoke execute on the three official RPCs from `anon` and `authenticated` using the inverse of the future launch-permissions file.
-3. If needed, use the admin `revoke_voting` action for 2026 and retain its audit entry.
-4. Verify the public entry point is gone, vote submission is denied and existing vote/audit evidence remains intact.
-
-Do not delete votes as an incident response. Export all six feature tables before considering a schema rollback:
-
-- `christmas_number_one_candidates`
-- `christmas_number_one_years`
-- `christmas_number_one_votes`
-- `christmas_number_one_preview_votes`
-- `christmas_number_one_preview_tie_resolutions`
-- `christmas_number_one_admin_audit`
-
-Only after a separate destructive-rollback approval, a verified export and confirmation that no published annual archive must be retained may `supabase/operations/20261119_bom_christmas_number_one_rollback.sql` be applied. It removes only this feature's functions and tables; it does not update or delete `ratings`, `song_ratings`, catalogue entries, profiles or the existing Christmas Special.
-
-## Exact approvals still required
-
-- [ ] Mark PR #31 ready for review.
-- [ ] Merge PR #31 through protected `main` after required review and CI.
-- [ ] Apply the schema migration to production (Phase A).
-- [ ] Approve the 2026 annual voting row (Phase B).
-- [ ] Apply the future official RPC grants (Phase C).
-- [ ] Enable the default-off client flag in a separate reviewed release.
-- [ ] Deploy the activation release to production (Phase D).
-- [ ] If first place is tied, approve the documented 2026 tie resolution.
-- [ ] Approve the 2026 Christmas Eve reveal snapshot.
-- [ ] If ever needed, approve a destructive schema rollback after export.
-
-None of these approvals is implied by approving another item, merging an implementation PR or reaching a calendar date.
+The legacy destructive rollback is reserved for the original pre-Feature Management schema. It is unsuitable for disabling a feature or retaining its annual archive.

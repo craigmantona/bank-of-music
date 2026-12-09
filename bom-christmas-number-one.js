@@ -106,7 +106,7 @@
     if (results?.publicationBlocked) {
       const leaders = (results.leaderTie || []).map(candidate => `<li><strong>${esc(candidate.title)}</strong><span>${esc(candidate.artist)} · ${number(candidate.votes)} votes</span></li>`).join("");
       return `<section class="bom-cno-reveal is-blocked" aria-labelledby="bomCnoRevealTitle">
-        <p>WINNER ANNOUNCEMENT ${preview ? "PREVIEW" : ""}</p><h3 id="bomCnoRevealTitle">First place is tied</h3>
+        <p>WINNER ANNOUNCEMENT ${preview ? "PREVIEW" : ""}</p><h3 id="bomCnoRevealTitle" tabindex="-1">First place is tied</h3>
         <p>No single Christmas Number 1 can be published until an administrator records a documented tie resolution.</p><ul>${leaders}</ul>
         <span class="bom-cno-safety">Publication blocked server-side</span>
       </section>`;
@@ -114,16 +114,16 @@
     if (!results?.winner) return `<section class="bom-cno-reveal"><p>WINNER ANNOUNCEMENT ${preview ? "PREVIEW" : ""}</p><h3>Awaiting votes</h3><p>The Christmas Number 1 feature will appear here after the approved Christmas Eve reveal.</p></section>`;
     return `<section class="bom-cno-reveal" aria-labelledby="bomCnoRevealTitle">
       <p>THE BANK OF MUSIC · CHRISTMAS NUMBER 1 ${esc(results.year)}</p>
-      <div class="bom-cno-winner-mark" aria-hidden="true">1</div><h3 id="bomCnoRevealTitle">${esc(results.winner.title)}</h3><h4>${esc(results.winner.artist)}</h4>
+      <div class="bom-cno-winner-mark" aria-hidden="true">1</div><h3 id="bomCnoRevealTitle" tabindex="-1">${esc(results.winner.title)}</h3><h4>${esc(results.winner.artist)}</h4>
       <p>${number(results.winner.votes)} vote${Number(results.winner.votes) === 1 ? "" : "s"}${results.winner.tieResolved ? " · selected after a documented first-place tie resolution" : ""}</p>
       ${spotifyLink(results.winner)}
       <div class="bom-cno-countdown-list"><h4>The festive top 10</h4><ol reversed start="10">${[...(results.ranking || []).slice(0, 10)].reverse().map(row => `<li><span>${esc(row.title)}</span><small>${esc(row.artist)} · ${number(row.votes)} votes${row.isTied ? " · tied; ordered title A–Z" : ""}</small></li>`).join("")}</ol></div>
     </section>`;
   }
 
-  function renderArchive(items = []) {
+  function renderArchive(items = [], canOpenResult = false) {
     return `<section class="bom-cno-archive"><header><p>PERMANENT RECORD</p><h3>Annual winners archive</h3></header>${items.length
-      ? `<div>${items.map(item => `<article><span>${esc(item.year)}</span><div><strong>${esc(item.title)}</strong><small>${esc(item.artist)}</small></div>${spotifyLink(item)}</article>`).join("")}</div>`
+      ? `<div>${items.map(item => `<article><span>${esc(item.year)}</span><div><strong>${esc(item.title)}</strong><small>${esc(item.artist)}</small></div>${canOpenResult ? `<button type="button" data-cno-public-year="${esc(item.year)}">View ${esc(item.year)} results</button>` : spotifyLink(item)}</article>`).join("")}</div>`
       : `<p class="bom-cno-empty">No annual winner has been published yet. Unapproved years never appear here.</p>`}</section>`;
   }
 
@@ -144,16 +144,19 @@
 
   function shell() {
     return `<section class="bom-cno-admin" data-cno-root aria-labelledby="bomCnoAdminTitle">
-      <header class="bom-cno-hero"><img src="assets/bom-header-logo.png" alt="Bank of Music"><div><p>PRIVATE ADMIN PREVIEW</p><h2 id="bomCnoAdminTitle">BOM Christmas Number 1</h2><span>One song. One vote. One festive winner.</span></div><b>OFF</b></header>
-      <div class="bom-cno-preview-warning"><strong>Isolated preview</strong><span>Preview selections never touch official annual votes. Public activation, official RPC grants, reveal approval and deployment all remain off.</span></div>
+      <header class="bom-cno-hero"><img src="assets/bom-header-logo.png" alt="Bank of Music"><div><p>COMPETITION TOOLS</p><h2 id="bomCnoAdminTitle">BOM Christmas Number 1</h2><span>Preview voting and manage official annual results.</span></div></header>
+      <div class="bom-cno-preview-warning"><strong>Isolated preview</strong><span>Preview selections and tie decisions stay in the preview. Official approvals are available in the official results view.</span></div>
       <div class="bom-cno-body" data-cno-body><p class="bom-cno-loading">Preparing the private preview…</p></div>
     </section>`;
   }
 
   function publicPanel(state, view) {
     const schedule = state.schedule, saved = (state.candidates || []).find(candidate => candidate.id === state.selectedCandidateId);
-    if (state.phase === "revealed" && state.results) return `${renderReveal(state.results)}${renderArchive(view.archive || [])}`;
-    if (["closed", "awaiting_reveal_approval", "reveal"].includes(state.phase)) return `<section class="bom-cno-public-wait"><div class="bom-cno-winner-mark" aria-hidden="true">✦</div><p>VOTING IS CLOSED</p><h2>The Christmas Eve reveal is on its way</h2><span>Voting closed on 20 December at 23:59 UK time. Standings remain secret until the approved 24 December reveal.</span>${saved ? `<aside><small>Your final choice</small><strong>${esc(saved.title)}</strong><span>${esc(saved.artist)}</span></aside>` : ""}</section>`;
+    if (state.phase === "disabled") return '<section class="bom-cno-public-wait"><h2>Christmas Number 1 is unavailable</h2></section>';
+    if (state.phase === "archived" || state.phase === "revealed") {
+      return `${state.results ? renderReveal(state.results) : ""}${renderArchive(view.archive, true)}`;
+    }
+    if (["closed", "awaiting_reveal_approval", "reveal"].includes(state.phase)) return `<section class="bom-cno-public-wait"><div class="bom-cno-winner-mark" aria-hidden="true">✦</div><p>VOTING IS CLOSED</p><h2>${state.phase === "awaiting_reveal_approval" ? "The results are awaiting approval" : "The Christmas Eve reveal is on its way"}</h2><span>Voting closed on 20 December at 23:59 UK time. Standings remain secret until the approved 24 December reveal.</span>${saved ? `<aside><small>Your final choice</small><strong>${esc(saved.title)}</strong><span>${esc(saved.artist)}</span></aside>` : ""}</section>`;
     const cards = candidateCards(state.candidates || [], state.selectedCandidateId, view.pendingId, view.query, view.showAll, view.sortMode);
     const pending = (state.candidates || []).find(candidate => candidate.id === view.pendingId);
     const open = state.phase === "open";
@@ -169,67 +172,103 @@
     </section>`;
   }
 
-  async function openPublic(initialState = null) {
+  async function openPublic(mode) {
+    if (document.getElementById("bomChristmasNumberOne")) return false;
     const bridge = window.BOMPresentationBridge;
-    let dialog = document.getElementById("bomChristmasNumberOne");
-    if (!dialog) {
-      dialog = document.createElement("dialog");
-      dialog.id = "bomChristmasNumberOne";
-      dialog.className = "bom-cno-dialog";
-      dialog.setAttribute("aria-labelledby", "bomCnoPublicTitle");
-      document.body.append(dialog);
-    }
-    const view = { state: initialState, archive: [], pendingId: initialState?.selectedCandidateId || "", query: "", sortMode: "popular", showAll: false, busy: false, message: "" };
-    const draw = () => {
-      dialog.innerHTML = `<header class="bom-cno-public-hero"><button type="button" data-cno-public-close aria-label="Close Christmas Number 1">EXIT</button><img src="assets/bom-header-logo.png" alt="Bank of Music"><div><p>THE BANK OF MUSIC PRESENTS</p><h1 id="bomCnoPublicTitle">CHRISTMAS NUMBER 1</h1><span>One song. One vote. One festive winner.</span></div></header><main>${publicPanel(view.state, view)}</main>`;
+    const dialog = document.createElement("dialog");
+    dialog.id = "bomChristmasNumberOne";
+    dialog.className = "bom-cno-dialog";
+    dialog.dataset.bomFeatureMode = mode;
+    dialog.setAttribute("aria-labelledby", "bomCnoPublicTitle");
+    const view = { state: null, archive: [], pendingId: "", query: "", sortMode: "popular", showAll: false, busy: false, message: "" };
+    const draw = (body) => {
+      if (!dialog.isConnected) return;
+      dialog.innerHTML = `<header class="bom-cno-public-hero"><button type="button" data-cno-public-close aria-label="Close Christmas Number 1">EXIT</button><img src="assets/bom-header-logo.png" alt=""><div><p>THE BANK OF MUSIC PRESENTS</p><h1 id="bomCnoPublicTitle">CHRISTMAS NUMBER 1</h1><span>One member. One vote. One winner.</span></div></header><main>${body ?? publicPanel(view.state, view)}</main>`;
     };
-    try {
-      view.state = view.state || await bridge.loadChristmasNumberOnePublicState();
-      view.pendingId = view.state.selectedCandidateId || "";
-      if (view.state.phase === "revealed") view.archive = await bridge.loadChristmasNumberOneArchive();
-      draw();
-    } catch (error) {
-      dialog.innerHTML = `<div class="bom-cno-error"><h2 id="bomCnoPublicTitle">Christmas Number 1 is unavailable</h2><p>${esc(error.message)}</p><button type="button" data-cno-public-close>Close</button></div>`;
+
+    async function load(year) {
+      const state = await bridge.loadChristmasNumberOnePublicState(year);
+      view.state = state;
+      view.pendingId = state.selectedCandidateId || "";
+      if (state.phase === "archived" || state.phase === "revealed") view.archive = await bridge.loadChristmasNumberOneArchive();
     }
+
+    async function refresh(year) {
+      try {
+        await load(year);
+        draw();
+      } catch (error) {
+        view.state = null;
+        draw(`<div class="bom-cno-error"><h2>Christmas Number 1 is unavailable</h2><p>${esc(error.message)}</p></div>`);
+      }
+    }
+
     dialog.onclick = async event => {
       if (event.target.closest("[data-cno-public-close]")) { dialog.close(); return; }
+      if (view.busy || !view.state) return;
+      const archive = event.target.closest("[data-cno-public-year]");
+      if (archive) {
+        await refresh(Number(archive.dataset.cnoPublicYear));
+        dialog.querySelector("#bomCnoRevealTitle")?.focus();
+        return;
+      }
       const sort = event.target.closest("[data-cno-public-sort]");
       if (sort) { view.sortMode = sort.dataset.cnoPublicSort === "az" ? "az" : "popular"; draw(); return; }
       const choice = event.target.closest("[data-cno-select]");
       if (choice && view.state.phase === "open") { view.pendingId = choice.dataset.cnoSelect; view.message = "Review and confirm your choice below."; draw(); return; }
       if (event.target.closest("[data-cno-public-show-all]")) { view.showAll = true; draw(); return; }
       if (event.target.closest("[data-cno-public-confirm]") && view.pendingId !== view.state.selectedCandidateId) {
-        view.busy = true; draw();
+        view.busy = true;
+        draw();
         try {
           await bridge.saveChristmasNumberOneVote(view.state.year, view.pendingId);
-          view.state = await bridge.loadChristmasNumberOnePublicState(view.state.year);
-          view.pendingId = view.state.selectedCandidateId || ""; view.message = "Your Christmas Number 1 vote is saved.";
-        } catch (error) { view.message = error.message || "Your vote could not be saved."; }
-        view.busy = false; draw();
+          view.message = "Your Christmas Number 1 vote is saved.";
+        } catch (error) {
+          view.message = error.message || "Your vote could not be saved.";
+        }
+        view.busy = false;
+        await refresh(view.state.year);
       }
     };
     dialog.oninput = event => {
-      if (event.target.matches("[data-cno-public-search]")) { view.query = event.target.value; draw(); dialog.querySelector("[data-cno-public-search]")?.focus(); }
+      if (view.state && event.target.matches("[data-cno-public-search]")) {
+        view.query = event.target.value;
+        draw();
+        dialog.querySelector("[data-cno-public-search]")?.focus();
+      }
     };
-    if (!dialog.open) dialog.showModal();
+    let timer;
+    dialog.addEventListener("close", () => { window.clearInterval(timer); dialog.remove(); }, { once: true });
+    document.body.append(dialog);
+    draw('<p role="status">Loading the competition…</p>');
+    dialog.showModal();
     dialog.querySelector("[data-cno-public-close]")?.focus({ preventScroll: true });
+    await refresh();
+    if (!dialog.open) return false;
+    dialog.querySelector("[data-cno-public-close]")?.focus({ preventScroll: true });
+
+    const boundaries = { scheduled: "opensAt", open: "closesAt", closed: "revealsAt" };
+    let lastRefreshAt = 0;
+    timer = window.setInterval(() => {
+      const current = view.state;
+      const countdown = dialog.querySelector("[data-cno-public-countdown]");
+      if (countdown && current?.schedule) countdown.firstChild.textContent = countdownLabel(current.schedule);
+      const boundary = current?.schedule?.[boundaries[current.phase]];
+      const now = Date.now();
+      if (!view.busy && boundary && now >= Date.parse(boundary) && now - lastRefreshAt >= 30000) {
+        lastRefreshAt = now;
+        view.busy = true;
+        void refresh(current.year).finally(() => { view.busy = false; });
+      }
+    }, 1000);
     return true;
   }
 
-  function installPublicEntry(state) {
-    const root = document.querySelector("[data-bom-discover]");
-    if (!root || state?.phase === "disabled" || state?.votingApproved !== true) return false;
-    let entry = root.querySelector("[data-bom-christmas-number-one-entry]");
-    if (!entry) {
-      entry = document.createElement("section");
-      entry.dataset.bomChristmasNumberOneEntry = "";
-      entry.className = "bom-cno-public-entry";
-      (root.querySelector(".bom-v1-discover-intro") || root.firstElementChild)?.after(entry);
-    }
-    const revealed = state.phase === "revealed";
-    entry.innerHTML = `<img src="assets/bom-header-logo.png" alt=""><div><p>THE BANK OF MUSIC PRESENTS</p><h2>${revealed ? `${esc(state.year)} CHRISTMAS NUMBER 1` : "VOTE FOR CHRISTMAS NUMBER 1"}</h2><span>${revealed ? "The winner and festive top 10 have been revealed." : "One song. One vote. Closes 20 December at 23:59 UK time."}</span></div><button type="button" data-cno-public-open>${revealed ? "SEE THE WINNER" : "CAST YOUR VOTE"} <span aria-hidden="true">→</span></button>`;
-    entry.querySelector("[data-cno-public-open]").onclick = () => void openPublic(state);
-    return true;
+  const adminTimers = new WeakMap();
+
+  function unmountAdmin(container) {
+    window.clearInterval?.(adminTimers.get(container));
+    adminTimers.delete(container);
   }
 
   function mountAdmin(container, options = {}) {
@@ -249,13 +288,23 @@
       const cards = candidateCards(preview.candidates || [], preview.selectedCandidateId, state.pendingId, state.query, state.showAll, state.sortMode);
       const pending = currentCandidate(state.pendingId), saved = currentCandidate(preview.selectedCandidateId);
       const tieLeaders = results.leaderTie || [];
+      const release = state.payload.release;
+      const closed = now().getTime() >= Date.parse(schedule.closesAt);
+      const revealed = release?.revealApproved && now().getTime() >= Date.parse(schedule.revealsAt);
+      const officialControls = state.scenario === "official" && release ? `<section class="bom-cno-official-controls" aria-label="Official annual approvals">
+        <p>Public RPC grants ${release.released ? "active" : "awaiting release approval"}. Voting approval ${release.votingApproved ? "recorded" : "pending"}. Reveal approval ${release.revealApproved ? "recorded" : "pending"}.</p>
+        <div><button type="button" data-cno-year-action="${release.votingApproved ? "revoke_voting" : "approve_voting"}"${state.busy || (release.votingApproved && results.turnout > 0) ? " disabled" : ""}>${release.votingApproved ? "Revoke voting approval" : "Approve annual voting"}</button>
+        <button type="button" data-cno-year-action="${release.revealApproved ? "revoke_reveal" : "approve_reveal"}"${state.busy || !closed || revealed || (!release.revealApproved && (!results.turnout || results.publicationBlocked)) ? " disabled" : ""}>${release.revealApproved ? "Revoke reveal approval" : "Approve Christmas Eve reveal"}</button></div>
+        <p role="status">${esc(state.message)}</p>
+      </section>` : "";
+      const canResolve = state.scenario === "tie" || (state.scenario === "official" && closed && !revealed && tieLeaders.length > 1);
       body.innerHTML = `<div class="bom-cno-toolbar">
         <label>Preview year<input data-cno-year type="number" min="2025" max="2100" value="${state.year}"></label>
-        <label>Result view<select data-cno-scenario><option value="leader"${state.scenario === "leader" ? " selected" : ""}>Simulated clear winner</option><option value="tie"${state.scenario === "tie" ? " selected" : ""}>Simulated first-place tie</option><option value="official"${state.scenario === "official" ? " selected" : ""}>Official results (read-only)</option></select></label>
+        <label>Result view<select data-cno-scenario><option value="leader"${state.scenario === "leader" ? " selected" : ""}>Simulated clear winner</option><option value="tie"${state.scenario === "tie" ? " selected" : ""}>Simulated first-place tie</option><option value="official"${state.scenario === "official" ? " selected" : ""}>Official results and approvals</option></select></label>
         <button type="button" data-cno-refresh>Refresh preview</button>
       </div>
       <section class="bom-cno-status-grid">
-        <article><span>Official feature</span><strong>Default off</strong><small>No automatic December activation</small></article>
+        <article><span>Public launch</span><strong>${release?.released ? "Grants active" : "Grants pending"}</strong><small>Feature state is managed above</small></article>
         <article><span>Voting window</span><strong>1–20 Dec</strong><small>Closes 20 Dec at 23:59 UK</small></article>
         <article><span>Christmas Eve</span><strong>24 Dec</strong><small>Reveal still requires admin approval</small></article>
         <article><span>${results.preview === false ? "Official turnout" : "Preview turnout"}</span><strong>${number(results.turnout)}</strong><small>${results.preview === false ? "Live official votes · admin only" : "Simulated members · no official votes"}</small></article>
@@ -271,7 +320,7 @@
         ${!state.query && cards.total > 12 && !state.showAll ? `<button class="bom-cno-show-all" type="button" data-cno-show-all>Show all ${cards.total} songs</button>` : ""}
         ${pending ? `<div class="bom-cno-confirm"><div><small>${pending.id === preview.selectedCandidateId ? "CURRENT SELECTION" : "CONFIRM YOUR CHOICE"}</small><strong>${esc(pending.title)}</strong><span>${esc(pending.artist)}</span></div><button type="button" data-cno-confirm${state.busy ? " disabled" : ""}>${state.busy ? "Saving…" : pending.id === preview.selectedCandidateId ? "Selection saved" : "Confirm preview vote"}</button></div>` : ""}
         <p class="bom-cno-message" role="status" aria-live="polite">${esc(state.message)}</p>
-      </section>` : state.tab === "results" ? `<section class="bom-cno-results"><header><div><p>ADMIN ONLY · HIDDEN FROM MEMBERS</p><h3>${state.year} ${results.preview === false ? "official" : "preview"} standings</h3><span>${results.preview === false ? "Read-only official vote counts." : "Simulated results for safe private testing."} Lower-rank vote ties use title A–Z ordering and are labelled transparently.</span></div><strong>${number(results.turnout)}<small>turnout</small></strong></header><ol>${rankingRows(results)}</ol>${results.publicationBlocked ? `<div class="bom-cno-tie-alert"><b>First-place tie detected</b><span>A documented resolution is required before a single Number 1 can be approved.</span></div>` : state.scenario === "tie" ? `<div class="bom-cno-tie-alert is-resolved"><b>Preview tie resolved</b><span>The winner announcement preview is now available. Official votes and approvals remain untouched.</span></div>` : ""}${state.scenario === "tie" ? `<div class="bom-cno-tie-resolution"><header><p>PREVIEW-ONLY DECISION</p><h4>Document the tied winner</h4><span>Choose one of the simulated joint leaders and record the reason. This decision is stored only with your admin preview.</span></header><div class="bom-cno-tie-options">${tieLeaders.map(candidate => `<button type="button" data-cno-tie-winner="${esc(candidate.id)}" aria-pressed="${state.tieWinnerId === candidate.id}"><strong>${esc(candidate.title)}</strong><span>${esc(candidate.artist)} · ${number(candidate.votes)} votes</span></button>`).join("")}</div><label><span>Resolution note · at least 20 characters</span><textarea data-cno-tie-note rows="3" placeholder="Document how the tied winner was selected">${esc(state.tieNote)}</textarea></label><button class="bom-cno-resolve-tie" type="button" data-cno-resolve-tie${state.busy || !state.tieWinnerId || state.tieNote.trim().length < 20 ? " disabled" : ""}>${state.busy ? "Recording…" : results.publicationBlocked ? "Record preview resolution" : "Update preview resolution"}</button><p class="bom-cno-message" role="status" aria-live="polite">${esc(state.message)}</p><small>Preview data only · no official vote, annual approval, result snapshot or audit record is changed.</small></div>` : ""}</section>` : `${renderReveal(results, { preview: true })}${renderArchive(results.archive || [])}`}</div>`;
+      </section>` : state.tab === "results" ? `<section class="bom-cno-results"><header><div><p>ADMIN ONLY · HIDDEN FROM MEMBERS</p><h3>${state.year} ${results.preview === false ? "official" : "preview"} standings</h3><span>${results.preview === false ? "Read-only official vote counts." : "Simulated results for safe private testing."} Lower-rank vote ties use title A–Z ordering and are labelled transparently.</span></div><strong>${number(results.turnout)}<small>turnout</small></strong></header><ol>${rankingRows(results)}</ol>${results.publicationBlocked ? `<div class="bom-cno-tie-alert"><b>First-place tie detected</b><span>A documented resolution is required before a single Number 1 can be approved.</span></div>` : state.scenario === "tie" ? `<div class="bom-cno-tie-alert is-resolved"><b>Preview tie resolved</b><span>The winner announcement preview is now available. Official votes and approvals remain untouched.</span></div>` : ""}${canResolve ? `<div class="bom-cno-tie-resolution"><header><p>${state.scenario === "tie" ? "PREVIEW-ONLY DECISION" : "OFFICIAL TIE RESOLUTION"}</p><h4>Document the tied winner</h4><span>Choose one of the joint leaders and record the reason.</span></header><div class="bom-cno-tie-options">${tieLeaders.map(candidate => `<button type="button" data-cno-tie-winner="${esc(candidate.id)}" aria-pressed="${state.tieWinnerId === candidate.id}"><strong>${esc(candidate.title)}</strong><span>${esc(candidate.artist)} · ${number(candidate.votes)} votes</span></button>`).join("")}</div><label><span>Resolution note · at least 20 characters</span><textarea data-cno-tie-note rows="3" placeholder="Document how the tied winner was selected">${esc(state.tieNote)}</textarea></label><button class="bom-cno-resolve-tie" type="button" data-cno-resolve-tie${state.busy || !state.tieWinnerId || state.tieNote.trim().length < 20 ? " disabled" : ""}>${state.busy ? "Recording…" : results.publicationBlocked ? "Record preview resolution" : "Update preview resolution"}</button><p class="bom-cno-message" role="status" aria-live="polite">${esc(state.message)}</p><small>Preview data only · no official vote, annual approval, result snapshot or audit record is changed.</small></div>` : ""}</section>` : `${renderReveal(results, { preview: true })}${renderArchive(results.archive || [])}`}</div>`;
     }
 
     async function refresh() {
@@ -292,6 +341,24 @@
     }
 
     container.addEventListener("click", async event => {
+      if (state.busy) return;
+      const officialAction = event.target.closest("[data-cno-year-action]");
+      if (officialAction) {
+        const action = officialAction.dataset.cnoYearAction;
+        if (!window.confirm(`${officialAction.textContent.trim()} for ${state.year}?`)) return;
+        state.busy = true;
+        render();
+        try {
+          await bridge.manageChristmasNumberOneYear(state.year, action);
+          await refresh();
+          state.message = "Annual approval updated.";
+        } catch (error) {
+          state.message = error.message || "The approval could not be changed.";
+        }
+        state.busy = false;
+        render();
+        return;
+      }
       const tab = event.target.closest("[data-cno-tab]");
       if (tab) { state.tab = tab.dataset.cnoTab; render(); return; }
       const sort = event.target.closest("[data-cno-sort]");
@@ -305,8 +372,10 @@
       if (event.target.closest("[data-cno-resolve-tie]") && state.tieWinnerId && state.tieNote.trim().length >= 20) {
         state.busy = true; render();
         try {
-          await bridge.resolveChristmasNumberOneAdminPreviewTie(state.year, state.tieWinnerId, state.tieNote);
-          const message = "Preview tie resolution recorded. Open Reveal & archive to inspect the winner announcement.";
+          const preview = state.scenario === "tie";
+          if (preview) await bridge.resolveChristmasNumberOneAdminPreviewTie(state.year, state.tieWinnerId, state.tieNote);
+          else await bridge.manageChristmasNumberOneYear(state.year, "resolve_tie", state.tieWinnerId, state.tieNote);
+          const message = preview ? "Preview tie resolution recorded." : "Official tie resolution recorded. Review and approve the reveal separately.";
           await refresh(); state.message = message; render();
         } catch (error) { state.message = error.message || "The preview tie resolution could not be saved."; state.busy = false; render(); }
         return;
@@ -326,17 +395,23 @@
       if (event.target.matches("[data-cno-tie-note]")) { state.tieNote = event.target.value; render(); const note = container.querySelector("[data-cno-tie-note]"); note?.focus(); note?.setSelectionRange(state.tieNote.length, state.tieNote.length); }
     });
     container.addEventListener("change", async event => {
-      if (event.target.matches("[data-cno-scenario]")) { state.scenario = event.target.value; await refresh(); }
-      if (event.target.matches("[data-cno-year]")) { state.year = Number(event.target.value); await refresh(); }
+      if (state.busy || !event.target.matches("[data-cno-scenario], [data-cno-year]")) return;
+      state.tieWinnerId = "";
+      state.tieNote = "";
+      if (event.target.matches("[data-cno-scenario]")) {
+        state.scenario = event.target.value;
+        if (state.scenario === "official") state.tab = "results";
+      } else state.year = Number(event.target.value);
+      await refresh();
     });
     const timer = window.setInterval?.(() => {
       const countdown = container.querySelector("[data-cno-countdown]");
       if (countdown && state.payload) countdown.firstChild.textContent = countdownLabel(state.payload.state.schedule, now());
     }, 1000);
-    container.addEventListener("DOMNodeRemoved", event => { if (event.target === container) window.clearInterval?.(timer); }, { once: true });
+    adminTimers.set(container, timer);
     void refresh();
     return true;
   }
 
-  window.BOMChristmasNumberOneUI = Object.freeze({ countdownParts, countdownLabel, renderReveal, renderArchive, candidateCards, sortCandidates, popularFirstOrder: POPULAR_FIRST_ORDER, installPublicEntry, openPublic, mountAdmin });
+  window.BOMChristmasNumberOneUI = Object.freeze({ countdownParts, countdownLabel, renderReveal, renderArchive, candidateCards, sortCandidates, popularFirstOrder: POPULAR_FIRST_ORDER, openPublic, mountAdmin, unmountAdmin });
 })();

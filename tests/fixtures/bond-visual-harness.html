@@ -55,9 +55,11 @@
       }
     };
   </script>
+  <script src="/bom-feature-management.js"></script>
   <script src="/bom-discover.js"></script>
   <script src="/bom-bond.js?review=3"></script>
   <script>
+    window.BOMFeatures.replace({ "james-bond-special": "live" });
     const root = document.getElementById("discover");
     root.innerHTML = window.BOMDiscoverUI.render({ authenticated: true, groups: [], general: [] });
     root.addEventListener("click", event => {

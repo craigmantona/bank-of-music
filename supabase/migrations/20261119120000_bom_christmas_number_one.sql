@@ -126,23 +126,22 @@ alter table public.christmas_number_one_preview_votes enable row level security;
 alter table public.christmas_number_one_preview_tie_resolutions enable row level security;
 alter table public.christmas_number_one_admin_audit enable row level security;
 
-revoke all on table public.christmas_number_one_candidates from public, anon, authenticated;
-revoke all on table public.christmas_number_one_years from public, anon, authenticated;
-revoke all on table public.christmas_number_one_votes from public, anon, authenticated;
-revoke all on table public.christmas_number_one_preview_votes from public, anon, authenticated;
-revoke all on table public.christmas_number_one_preview_tie_resolutions from public, anon, authenticated;
-revoke all on table public.christmas_number_one_admin_audit from public, anon, authenticated;
-revoke all on sequence public.christmas_number_one_admin_audit_id_seq from public, anon, authenticated;
-grant all on table public.christmas_number_one_candidates to service_role;
-grant all on table public.christmas_number_one_years to service_role;
-grant all on table public.christmas_number_one_votes to service_role;
-grant all on table public.christmas_number_one_preview_votes to service_role;
-grant all on table public.christmas_number_one_preview_tie_resolutions to service_role;
-grant all on table public.christmas_number_one_admin_audit to service_role;
-grant all on sequence public.christmas_number_one_admin_audit_id_seq to service_role;
+-- Competition tables are accessible through the scoped RPCs. Supabase project
+-- defaults can grant table and sequence access to API roles when objects are created.
+revoke all on table
+  public.christmas_number_one_candidates,
+  public.christmas_number_one_years,
+  public.christmas_number_one_votes,
+  public.christmas_number_one_preview_votes,
+  public.christmas_number_one_preview_tie_resolutions,
+  public.christmas_number_one_admin_audit
+  from public, anon, authenticated, service_role;
+revoke all on sequence public.christmas_number_one_admin_audit_id_seq
+  from public, anon, authenticated, service_role;
 
+-- This schema is shared with the rating privacy migrations, which may be
+-- installed already. Preserve its ACL and restrict only competition objects.
 create schema if not exists private;
-revoke all on schema private from public, anon, authenticated;
 
 -- Kept behind the private schema so tests can replace the clock without ever
 -- accepting a caller-supplied timestamp in a production RPC.
@@ -604,19 +603,30 @@ begin
 end;
 $$;
 
--- Official public functions exist behind a hard permission gate. The separate
--- future-launch operation grants them only after explicit release approval.
-revoke all on function public.cast_bom_christmas_number_one_vote(smallint, uuid) from public, anon, authenticated;
-revoke all on function public.get_bom_christmas_number_one_state(smallint) from public, anon, authenticated;
-revoke all on function public.get_bom_christmas_number_one_archive() from public, anon, authenticated;
+-- The shared private schema has USAGE grants for rating privacy. These helpers
+-- require the owning RPC to invoke them, even if API roles can resolve their names.
+revoke all on function
+  private.christmas_number_one_now(),
+  private.require_bom_admin(),
+  private.christmas_number_one_schedule(smallint),
+  private.christmas_number_one_phase(smallint, timestamptz),
+  private.christmas_number_one_results(smallint)
+  from public, anon, authenticated, service_role;
 
--- These are the only browser-callable functions in the default-off migration;
--- every one verifies profiles.is_admin inside a SECURITY DEFINER boundary.
-revoke all on function public.cast_bom_admin_christmas_number_one_preview_vote(smallint, uuid) from public, anon;
-revoke all on function public.get_bom_admin_christmas_number_one_preview(smallint) from public, anon;
-revoke all on function public.get_bom_admin_christmas_number_one_results(smallint, boolean, text) from public, anon;
-revoke all on function public.resolve_bom_admin_christmas_number_one_preview_tie(smallint, uuid, text) from public, anon;
-revoke all on function public.admin_set_bom_christmas_number_one_year(smallint, text, uuid, text) from public, anon;
+-- Official public functions remain closed until the separate launch grant.
+revoke all on function public.cast_bom_christmas_number_one_vote(smallint, uuid) from public, anon, authenticated, service_role;
+revoke all on function public.get_bom_christmas_number_one_state(smallint) from public, anon, authenticated, service_role;
+revoke all on function public.get_bom_christmas_number_one_archive() from public, anon, authenticated, service_role;
+
+-- Only authenticated callers can reach the admin RPCs. Each verifies
+-- profiles.is_admin before reading or writing competition data.
+revoke all on function
+  public.cast_bom_admin_christmas_number_one_preview_vote(smallint, uuid),
+  public.get_bom_admin_christmas_number_one_preview(smallint),
+  public.get_bom_admin_christmas_number_one_results(smallint, boolean, text),
+  public.resolve_bom_admin_christmas_number_one_preview_tie(smallint, uuid, text),
+  public.admin_set_bom_christmas_number_one_year(smallint, text, uuid, text)
+  from public, anon, authenticated, service_role;
 grant execute on function public.cast_bom_admin_christmas_number_one_preview_vote(smallint, uuid) to authenticated;
 grant execute on function public.get_bom_admin_christmas_number_one_preview(smallint) to authenticated;
 grant execute on function public.get_bom_admin_christmas_number_one_results(smallint, boolean, text) to authenticated;

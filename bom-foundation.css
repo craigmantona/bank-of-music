@@ -1649,3 +1649,70 @@
     transform: scaleY(.68) !important;
   }
 }
+
+/* Coordinated seasonal experiences in Discover. */
+.bom-discover-christmas {
+  margin-block: 1.25rem;
+  padding: clamp(1rem, 4vw, 2rem);
+  border: 1px solid #efdbc0;
+  border-radius: 1rem;
+  background: #fdf4e8;
+  color: #291c1a;
+}
+
+.bom-discover-christmas h2 {
+  margin: 0 0 1rem;
+  color: #732631;
+  font-size: clamp(1.3rem, 3vw, 1.85rem);
+}
+
+.bom-discover-christmas h2 span {
+  margin-inline-end: .3rem;
+}
+
+.bom-discover-christmas-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: .75rem;
+}
+
+.bom-discover-christmas-cards article {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: clamp(1rem, 3vw, 1.4rem);
+  border: 1px solid #ecd7c3;
+  border-radius: .75rem;
+  background: #fffdf9;
+}
+
+.bom-discover-christmas-cards h3 {
+  margin: 0;
+  color: #291c1a;
+  font-size: 1.15rem;
+}
+
+.bom-discover-christmas-cards p {
+  margin: .4rem 0 1rem;
+  color: #584444;
+}
+
+.bom-discover-christmas-cards button {
+  min-height: 44px;
+  margin-top: auto;
+  padding: .55rem .85rem;
+  border: 1px solid #732631;
+  border-radius: .4rem;
+  background: #732631;
+  color: white;
+  text-align: start;
+}
+
+.bom-discover-christmas-cards button:hover {
+  background: #501a23;
+}
+
+.bom-discover-christmas-cards button:focus-visible {
+  outline: 2px solid #732631;
+  outline-offset: 3px;
+}

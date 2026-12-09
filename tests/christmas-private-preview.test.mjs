@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import vm from "node:vm";
 
 const preview = readFileSync(new URL("../scripts/christmas-private-preview.mjs", import.meta.url), "utf8");
 const config = readFileSync(new URL("../config.js", import.meta.url), "utf8");
@@ -15,7 +16,11 @@ test("private preview is loopback-only and blocks production writes", () => {
 });
 
 test("preview transforms are response-only and retain the public date gate", () => {
-  assert.match(preview, /function transform\(relativePath, source\)/);
+  const transform = vm.runInNewContext(`${preview.slice(preview.indexOf("function replaceOnce("), preview.indexOf("const mime ="))}\ntransform`);
+  for (const path of ["index.html", "config.js", "app.js"]) {
+    const source = readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+    assert.notEqual(transform(path, source), source);
+  }
   assert.match(preview, /__BOM_CHRISTMAS_PRIVATE_PREVIEW__/);
   assert.match(preview, /isEligible\(\) \{ return true; \}/);
   assert.match(config, /BOM_CHRISTMAS_FEATURE[\s\S]*?emergencyDisabled: false/);
@@ -24,10 +29,9 @@ test("preview transforms are response-only and retain the public date gate", () 
   assert.doesNotMatch(config, /__BOM_CHRISTMAS_PRIVATE_PREVIEW__|BOM_CHRISTMAS_PRIVATE_PREVIEW\s*=/);
 });
 
-test("preview ratings are simulated locally before application handlers", () => {
-  assert.match(preview, /\[data-christmas-rate\]/);
+test("the local helper opens the same simulated preview as Admin", () => {
+  assert.match(preview, /open\?\.\("preview"\)/);
   assert.match(preview, /stopImmediatePropagation/);
-  assert.match(preview, /Preview only · not saved/);
   assert.match(preview, /PRIVATE PREVIEW · READ ONLY/);
 });
 

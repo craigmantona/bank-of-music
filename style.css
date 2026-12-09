@@ -8409,3 +8409,38 @@ video {
     transform: scaleY(.68) !important;
   }
 }
+
+.bom-feature-management {
+  margin-block: 1rem;
+}
+
+.bom-feature-management #bomFeatureSettings {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: .75rem;
+}
+
+.bom-feature-setting {
+  display: grid;
+  align-content: start;
+  gap: .45rem;
+}
+
+.bom-feature-setting label {
+  font-weight: 700;
+}
+
+.bom-feature-setting select,
+.bom-feature-setting button,
+.bom-feature-management > details > summary {
+  min-height: 44px;
+}
+
+.bom-feature-setting p {
+  margin: 0;
+}
+
+.bom-feature-management summary {
+  align-content: center;
+  cursor: pointer;
+}

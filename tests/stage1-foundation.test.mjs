@@ -43,7 +43,7 @@ test("the bridge delegates to existing functions", () => {
 test("the presentation bridge and Discover helpers initialize outside section navigation", () => {
   const navigationStart = app.indexOf("function showOnlySection(targetId)");
   const bridgeStart = app.indexOf("Stage 1 presentation bridge", navigationStart);
-  const helperStart = app.indexOf("async function syncChristmasNumberOnePublicEntry", bridgeStart);
+  const helperStart = app.indexOf("function refreshFeatureStates", bridgeStart);
   const discoverRenderStart = app.indexOf("function renderRecommendations()", helperStart);
   const spotifyStateStart = app.indexOf("let spotifyConnectionState = false", discoverRenderStart);
   const readyEventStart = app.indexOf('window.dispatchEvent(new CustomEvent("bom:presentation-ready"))', bridgeStart);
@@ -70,7 +70,6 @@ test("the real Stage 1 Discover renderer can call its helper before any navigati
     buildStageOneDiscoverModel: () => ({ authenticated: false }),
     recommendationsList: { innerHTML: "" },
     window: {
-      BOM_CHRISTMAS_NUMBER_ONE_FEATURE: { enabled: false },
       BOMDiscoverUI: {
         render: () => '<section data-test="discover">Discover</section>',
         updateRowControls: target => updates.push(target)
@@ -82,7 +81,7 @@ test("the real Stage 1 Discover renderer can call its helper before any navigati
   vm.runInContext(app.slice(navigationStart, profileModalStart), context);
   vm.runInContext(app.slice(discoverRenderStart, libraryRenderStart), context);
 
-  assert.equal(typeof context.syncChristmasNumberOnePublicEntry, "function");
+  assert.equal(typeof context.refreshFeatureStates, "function");
   assert.ok(context.window.BOMPresentationBridge, "the bridge should exist before showOnlySection is called");
   assert.doesNotThrow(() => context.renderRecommendations());
   assert.match(context.recommendationsList.innerHTML, /data-test="discover"/);
