@@ -13,8 +13,8 @@ const [app, html, client, css, migration, futureGrants, rollback, manifestJson, 
 ]);
 const manifest = JSON.parse(manifestJson);
 
-function clientHelpers() {
-  const context = { window: { setInterval() { return 1; }, clearInterval() {} }, Date, Intl, Object, Array, String, Number, Math };
+function clientHelpers(confirm) {
+  const context = { window: { confirm, setInterval() { return 1; }, clearInterval() {} }, Date, Intl, Object, Array, String, Number, Math };
   vm.runInNewContext(client, context);
   return context.window.BOMChristmasNumberOneUI;
 }
@@ -28,7 +28,7 @@ test("the new vote is default-off and has no public navigation or automatic Dece
   assert.match(app, /memberFeatureMode\("christmas-number-one"\) !== "live"/);
   assert.match(app, /competition\.data\?\.votingApproved/);
   assert.match(app, /BOM_DISABLE_OPTIONAL_EDGE_ADMIN_TOOLS !== true/);
-  assert.match(app, /script\.src = "bom-christmas-number-one\.js\?v=4"/);
+  assert.match(app, /script\.src = "bom-christmas-number-one\.js\?v=5"/);
   assert.match(app, /style\.href = "bom-christmas-number-one\.css\?v=4"/);
   assert.equal(/<script[^>]+bom-christmas-number-one\.js/.test(html), false);
 });
@@ -167,4 +167,62 @@ test("schema enforcement is separate from 0–10 ratings and records every appro
   assert.match(migration, /published Christmas Number 1 archive is permanent/);
   assert.match(rollback, /REVIEWED ROLLBACK PLAN — DO NOT APPLY AUTOMATICALLY/);
   assert.match(rollback, /export the six Christmas Number 1 tables/);
+});
+
+test("official Admin renders annual approval buttons and uses the existing voting handler", async () => {
+  const ui = clientHelpers(() => true);
+  const panel = { innerHTML: "" };
+  const listeners = new Map();
+  const container = {
+    dataset: {},
+    querySelector: () => panel,
+    addEventListener: (event, callback) => listeners.set(event, callback)
+  };
+  const calls = [];
+  let votingApproved = false;
+  let turnout = 12;
+  let publicationBlocked = false;
+  let now = new Date("2026-12-09T12:00:00Z");
+  const schedule = { opensAt: "2026-12-01T00:00:00Z", closesAt: "2026-12-21T00:00:00Z", revealsAt: "2026-12-24T00:00:00Z" };
+  const bridge = {
+    async loadChristmasNumberOneAdminPreview(year) {
+      return {
+        state: { year, candidates: [], schedule },
+        results: { year, turnout, publicationBlocked, ranking: [], leaderTie: [] },
+        release: { released: true, votingApproved, revealApproved: false }
+      };
+    },
+    async manageChristmasNumberOneYear(year, action) {
+      calls.push([year, action]);
+      votingApproved = true;
+    }
+  };
+  ui.mountAdmin(container, { bridge, year: 2026, now: () => now });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.doesNotMatch(panel.innerHTML, /Official annual approvals/);
+
+  const selectOfficial = () => listeners.get("change")({
+    target: { value: "official", matches: selector => selector.includes("[data-cno-scenario]") }
+  });
+  await selectOfficial();
+  assert.match(panel.innerHTML, /<section[^>]* aria-label="Official annual approvals">/);
+  assert.match(panel.innerHTML, /<button type="button" data-cno-year-action="approve_voting">Approve annual voting<\/button>/);
+  assert.match(panel.innerHTML, /data-cno-year-action="approve_reveal" disabled>Approve Christmas Eve reveal/);
+  await listeners.get("click")({
+    target: { closest: () => ({ dataset: { cnoYearAction: "approve_voting" }, textContent: "Approve annual voting" }) }
+  });
+  assert.deepEqual(calls, [[2026, "approve_voting"]]);
+  assert.match(panel.innerHTML, /Voting approval recorded/);
+
+  now = new Date("2026-12-22T12:00:00Z");
+  publicationBlocked = true;
+  await selectOfficial();
+  assert.match(panel.innerHTML, /data-cno-year-action="approve_reveal" disabled/);
+  publicationBlocked = false;
+  turnout = 0;
+  await selectOfficial();
+  assert.match(panel.innerHTML, /data-cno-year-action="approve_reveal" disabled/);
+  turnout = 12;
+  await selectOfficial();
+  assert.match(panel.innerHTML, /data-cno-year-action="approve_reveal">Approve Christmas Eve reveal/);
 });

@@ -313,6 +313,7 @@
       <nav class="bom-cno-tabs" aria-label="Christmas Number 1 preview views">
         ${[["vote", "Voting experience"], ["results", "Admin results"], ["reveal", "Reveal & archive"]].map(([id, label]) => `<button type="button" data-cno-tab="${id}" aria-current="${state.tab === id ? "page" : "false"}">${label}</button>`).join("")}
       </nav>
+      ${officialControls}
       <div data-cno-panel>${state.tab === "vote" ? `<section class="bom-cno-vote-panel">
         <header><div><p>YOUR ${state.year} PREVIEW VOTE</p><h3>Choose the song that should be Christmas Number 1</h3><span>You may change your choice until 20 December at 23:59 UK time. Only the latest selection counts.</span></div>${saved ? `<aside><small>Saved preview selection</small><strong>${esc(saved.title)}</strong><span>${esc(saved.artist)}</span></aside>` : ""}</header>
         <div class="bom-cno-catalogue-tools"><label class="bom-cno-search"><span>Search the curated 100</span><input type="search" data-cno-search value="${esc(state.query)}" placeholder="Song or artist" autocomplete="off"></label>${sortControl(state.sortMode, "data-cno-sort")}</div>

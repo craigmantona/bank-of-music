@@ -1215,7 +1215,7 @@ function loadChristmasNumberOneAssets() {
     }
     if (window.BOMChristmasNumberOneUI) { resolve(); return; }
     const script = document.createElement("script");
-    script.src = "bom-christmas-number-one.js?v=4";
+    script.src = "bom-christmas-number-one.js?v=5";
     script.async = true;
     script.onload = resolve;
     script.onerror = () => reject(new Error("The Christmas Number 1 preview could not load."));
