@@ -1650,24 +1650,43 @@
   }
 }
 
-/* Coordinated seasonal experiences in Discover. */
+/* Christmas at BOM in Discover. */
 .bom-discover-christmas {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
   margin-block: 1.25rem;
   padding: clamp(1rem, 4vw, 2rem);
-  border: 1px solid #efdbc0;
+  border: 1px solid rgba(244, 213, 156, .44);
   border-radius: 1rem;
-  background: #fdf4e8;
-  color: #291c1a;
+  color: #fff;
+  background: radial-gradient(ellipse at 14% 0%, rgba(235, 71, 68, .28), transparent 60%),
+    linear-gradient(125deg, #a91432 0%, #850d2b 50%, #490e24 100%);
+  box-shadow: 0 16px 40px rgba(25, 3, 13, .28);
+}
+
+.bom-discover-christmas::after {
+  z-index: -1;
+  opacity: .32;
+  background-image: radial-gradient(circle at 11px 17px, #fff 1px, transparent 1.65px),
+    radial-gradient(circle at 70px 46px, #fff5dc .65px, transparent 1.25px),
+    radial-gradient(circle at 34px 95px, #fff .85px, transparent 1.45px),
+    radial-gradient(circle at 108px 123px, #fff5dc .75px, transparent 1.35px);
+  background-size: 141px 140px;
+  animation-duration: 24s;
 }
 
 .bom-discover-christmas h2 {
   margin: 0 0 1rem;
-  color: #732631;
-  font-size: clamp(1.3rem, 3vw, 1.85rem);
+  color: inherit;
+  font: 400 clamp(1.7rem, 3.4vw, 2.55rem)/1.13 Georgia, serif;
+  letter-spacing: -.02em;
 }
 
 .bom-discover-christmas h2 span {
-  margin-inline-end: .3rem;
+  margin-inline-end: .22em;
+  color: #f4d59c;
+  font-size: .72em;
 }
 
 .bom-discover-christmas-cards {
@@ -1681,38 +1700,53 @@
   flex-direction: column;
   align-items: flex-start;
   padding: clamp(1rem, 3vw, 1.4rem);
-  border: 1px solid #ecd7c3;
+  border: 1px solid rgba(255, 226, 185, .3);
   border-radius: .75rem;
-  background: #fffdf9;
+  background: linear-gradient(155deg, rgba(255, 234, 218, .12), rgba(35, 4, 16, .35));
 }
 
 .bom-discover-christmas-cards h3 {
   margin: 0;
-  color: #291c1a;
+  color: inherit;
   font-size: 1.15rem;
+  line-height: 1.3;
 }
 
 .bom-discover-christmas-cards p {
   margin: .4rem 0 1rem;
-  color: #584444;
+  color: #fff3f0;
+  font-size: .925rem;
+  line-height: 1.5;
 }
 
-.bom-discover-christmas-cards button {
+.bom-v1-discover .bom-discover-christmas-cards button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .85rem;
   min-height: 44px;
   margin-top: auto;
-  padding: .55rem .85rem;
-  border: 1px solid #732631;
-  border-radius: .4rem;
-  background: #732631;
-  color: white;
+  padding: .55rem .9rem;
+  border: 1px solid #ffe7b8;
+  border-radius: .5rem;
+  background: linear-gradient(180deg, #ffebc0, #edc882);
+  color: #38141a;
+  box-shadow: 0 3px 10px rgba(35, 4, 16, .26);
+  font-size: .875rem;
+  font-weight: 800;
   text-align: start;
+  cursor: pointer;
 }
 
-.bom-discover-christmas-cards button:hover {
-  background: #501a23;
+.bom-v1-discover .bom-discover-christmas-cards button:hover {
+  background: #fff0cb;
 }
 
-.bom-discover-christmas-cards button:focus-visible {
-  outline: 2px solid #732631;
+.bom-v1-discover .bom-discover-christmas-cards button:focus-visible {
+  outline: 2px solid #fff;
   outline-offset: 3px;
+}
+
+@media (max-width: 600px) {
+  .bom-v1-discover .bom-discover-christmas-cards button { width: 100%; }
 }

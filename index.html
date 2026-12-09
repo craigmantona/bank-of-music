@@ -9,7 +9,7 @@
  
  <title>Bank of Music</title>
  
- <link rel="stylesheet" href="style.css?v=93&listening-ui=6&apple-playlists=2&amazon-music=1&soundiiz=2&seasonal-features=1" />
+ <link rel="stylesheet" href="style.css?v=93&listening-ui=6&apple-playlists=2&amazon-music=1&soundiiz=2&seasonal-features=1&christmas-discover=1" />
  <script>
   /* Stage 1 assets are development-only and add no requests to the legacy UI. */
   if (new URLSearchParams(window.location.search).get("ui") !== "legacy") {
@@ -25,7 +25,7 @@
 
     var foundationStyles = document.createElement("link");
     foundationStyles.rel = "stylesheet";
-    foundationStyles.href = "bom-foundation.css?v=56&autocomplete=1&seasonal-features=1";
+    foundationStyles.href = "bom-foundation.css?v=56&autocomplete=1&seasonal-features=1&christmas-discover=1";
     document.head.appendChild(foundationStyles);
 
   }

@@ -8444,3 +8444,26 @@ video {
   align-content: center;
   cursor: pointer;
 }
+
+/* Shared snowfall for the Christmas Special hero and Discover panel. */
+.bom-xmas-hero::after,
+.bom-discover-christmas::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: .13;
+  background-image: radial-gradient(circle, #fff 1px, transparent 1.5px);
+  background-size: 35px 35px;
+  animation: xmasSnow 14s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes xmasSnow {
+  to { background-position: 0 140px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bom-xmas-hero::after,
+  .bom-discover-christmas::after { animation: none; }
+  .bom-discover-christmas::after { display: none; }
+}
