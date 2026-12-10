@@ -13208,6 +13208,21 @@ ${albumId
         return;
       }
 
+      if (currentUser) {
+        const albumId = Number(albumSelection.savedAlbumId || albumSelection.albumId);
+        selectedItemDetail.innerHTML = `
+          <div class="empty-state">
+            <h3>${escapeHtml(albumSelection.title || "Album")}</h3>
+            <p class="small">${escapeHtml(albumSelection.artist || "")}</p>
+            <p class="small">The track list is temporarily unavailable.</p>
+            ${albumId > 0
+              ? renderStarSelector(`album-rating-${albumId}`, getYourAlbumRating(albumId))
+              : renderRemoteAlbumCatalogueStatus(albumSelection)}
+            <button type="button" class="secondary-btn" data-bom-action="retry-album">Retry tracks</button>
+          </div>`;
+        return;
+      }
+
       selectedItemDetail.innerHTML = isStageOnePresentation() && window.BOMUI
         ? `<div class="bom-v1-album bom-v1-album-error">${window.BOMUI.SectionState({ title: "Album details unavailable", message: "We could not load this album right now.", actionLabel: "Retry", action: "retry-album" })}</div>`
         : `

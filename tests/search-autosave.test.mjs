@@ -14,7 +14,7 @@ const selection = () => ({ type: 'album', title: 'Resolved Album', artist: 'An A
 const saved = () => ({ id: 10, title: 'Resolved Album', artist: 'An Artist', external_source: 'musicbrainz', external_id: 'release-1', musicbrainz_release_group_id: 'group-1', cover_art_url: 'saved-cover.jpg' });
 function harness({ albums = [], songs = [], cached = true, detail = release(), failResolution = false, beforeAlbumWrite,
   autoAddResult = { status: 'needs_correction', reason: 'catalogue_confirmation_required' }, autoAddedAlbum = null, autoAddedSongs = [],
-  deferRemoteCommit = false, autoAddError = null, invokeResult, retryTimer = setTimeout } = {}) {
+  deferRemoteCommit = false, autoAddError = null, invokeResult, retryTimer = setTimeout, stageOne = true } = {}) {
   const db = { albums: structuredClone(albums), songs: structuredClone(songs) }, writes = [], fetches = [], invocations = [], renderedModels = [], reviewAlbumIds = [];
   let releaseRemoteCommit, resolveSavedRender;
   const savedRendered = new Promise(resolve => { resolveSavedRender = resolve; });
@@ -50,7 +50,8 @@ function harness({ albums = [], songs = [], cached = true, detail = release(), f
       context.allSongs = [...context.allSongs.filter(row => row.album_id !== savedAlbumId), ...songs];
       return { album, songs };
     },
-    isStageOnePresentation: () => true,
+    isStageOnePresentation: () => stageOne,
+    renderStarSelector: id => `<button data-legacy-rating="${id}">Rate</button>`,
     getAlbumAverage: id => ({ avg: 8, count: 1, id }), getYourAlbumRating: () => null,
     buildStageOneAlbumTrackModels: (detail, albumId) => (detail.media || []).flatMap(m => (m.tracks || []).map(t => ({title:t.title,albumId}))),
     renderRemoteAlbumCatalogueStatus: () => '<span>Preparing ratings…</span>',
@@ -298,4 +299,14 @@ test('leaving an album cancels its automatic retry', async () => {
   retry();
   await first;
   assert.equal(h.invocations.length, 1);
+});
+
+test('legacy member detail retains the saved rating control and track retry during a preview failure', async () => {
+  const h = harness({ albums: [saved()], failResolution: true, stageOne: false });
+  await h.context.renderSelectedItem();
+  const html = h.context.selectedItemDetail.innerHTML;
+  assert.match(html, /Resolved Album/);
+  assert.match(html, /data-legacy-rating="album-rating-10"/);
+  assert.match(html, /data-bom-action="retry-album"/);
+  assert.equal(h.invocations.length, 0);
 });
