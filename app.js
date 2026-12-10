@@ -603,7 +603,7 @@ async function openSongDetail(song, trigger = null, { force = false } = {}) {
 
 
 
-function showOnlySection(targetId) {
+function showOnlySection(targetId, { preserveSearchFocus = false } = {}) {
 
   if (targetId && targetId !== currentSectionId) {
     previousSectionId = currentSectionId || "searchSection";
@@ -631,7 +631,7 @@ function showOnlySection(targetId) {
   setActiveTopNav(targetId);
   if (targetId === "recommendationsSection" || targetId === "adminSection") void refreshFeatureStates();
 
-  if (targetId === "searchSection") {
+  if (targetId === "searchSection" && !preserveSearchFocus) {
     setTimeout(() => {
       const searchInput = document.getElementById("globalSearchInput");
 
@@ -1431,7 +1431,8 @@ window.BOMPresentationBridge = Object.freeze({
   },
   logout: () => logOut(),
   prepareAuthentication: () => authCaptcha?.initialize(),
-  runSearch: (term) => {
+  runSearch: (term, { restore = false } = {}) => {
+    if (restore && restoreMemberAlbumSearch(term)) return;
     if (globalSearchInput) globalSearchInput.value = String(term || "");
     showOnlySection("searchSection");
     return runGlobalSearch();
@@ -6277,15 +6278,89 @@ function searchCatalogueSuggestions(query, options = {}) {
   });
 }
 
-function mergeSearchResultGroups(local, remote, { memberSearch = false } = {}) {
+function mapMusicBrainzSearchAlbums(albumData, query) {
+  const groups = new Map();
+  const editionScore = album => (album.status === "Official" ? 5 : 0)
+    + (album.coverUrl ? 3 : 0)
+    + (album.country === "GB" || album.country === "US" ? 2 : 0)
+    - (album.releaseDate ? Number(album.releaseDate.slice(0, 4)) : 3000);
+  for (const release of albumData.releases || []) {
+    const group = release["release-group"];
+    if (!group?.id || group["primary-type"] !== "Album" ||
+        group["secondary-types"]?.some(type => ["Live", "Compilation", "Soundtrack"].includes(type))) continue;
+    const album = {
+      type: "album",
+      title: release.title || "Untitled",
+      artist: release["artist-credit"]?.map(credit => credit.name).join(", ") || "Unknown artist",
+      externalId: release.id || "",
+      releaseGroupId: group.id,
+      releaseDate: release.date || "",
+      coverUrl: release.id ? `https://coverartarchive.org/release/${release.id}/front-250` : "",
+      primaryType: group["primary-type"],
+      secondaryTypes: group["secondary-types"] || [],
+      status: release.status || "",
+      country: release.country || ""
+    };
+    const previous = groups.get(group.id);
+    if (!previous || editionScore(album) > editionScore(previous)) groups.set(group.id, album);
+  }
+  return sortBySearchScore([...groups.values()], query);
+}
+
+async function memberSearchCatalogueMatches(albums) {
+  if (!albums.length) return allAlbums;
+  const select = "id,title,artist,is_deleted,external_source,external_id,musicbrainz_release_id,musicbrainz_release_group_id,release_date,original_release_date,cover_art_url,custom_cover";
+  const reads = await Promise.allSettled([
+    fetchRowsInChunks("albums", "musicbrainz_release_group_id", albums.map(album => album.releaseGroupId), select),
+    fetchRowsInChunks("albums", "musicbrainz_release_id", albums.map(album => album.externalId), select)
+  ]);
+  return [...allAlbums, ...reads.flatMap(read => read.status === "fulfilled" ? read.value : [])];
+}
+
+function mergeMemberSearchAlbums(previous, remote, catalogue) {
+  const visibleCatalogue = catalogue.filter(album => !album.is_deleted);
+  const byId = new Map(visibleCatalogue.map(album => [Number(album.id), album]));
+  const byGroup = new Map(visibleCatalogue.filter(album => album.musicbrainz_release_group_id)
+    .map(album => [album.musicbrainz_release_group_id, album]));
+  const byRelease = new Map(visibleCatalogue.flatMap(album => {
+    const id = album.musicbrainz_release_id || (album.external_source === "musicbrainz" ? album.external_id : "");
+    return id ? [[id, album]] : [];
+  }));
+  const preferCatalogue = item => {
+    const saved = byId.get(Number(item.savedAlbumId)) || byGroup.get(item.releaseGroupId) || byRelease.get(item.externalId);
+    if (!saved) return item;
+    return {
+      ...item,
+      isLocal: true,
+      title: saved.title,
+      artist: saved.artist,
+      savedAlbumId: Number(saved.id),
+      albumId: Number(saved.id),
+      releaseGroupId: saved.musicbrainz_release_group_id || item.releaseGroupId,
+      externalId: saved.musicbrainz_release_id || (saved.external_source === "musicbrainz" && saved.external_id) || item.externalId,
+      coverUrl: getAlbumArtworkUrl(saved) || item.coverUrl,
+      releaseDate: saved.original_release_date || saved.release_date || item.releaseDate
+    };
+  };
+  const albums = [];
+  const incoming = remote.map(preferCatalogue).sort((a, b) => Number(!!b.isLocal) - Number(!!a.isLocal));
+  for (const album of [...previous.map(preferCatalogue), ...incoming]) {
+    const index = albums.findIndex(item =>
+      (item.releaseGroupId && item.releaseGroupId === album.releaseGroupId) ||
+      (item.savedAlbumId && item.savedAlbumId === album.savedAlbumId) ||
+      (item.externalId && item.externalId === album.externalId));
+    if (index === -1) albums.push(album);
+    else if (!albums[index].isLocal && album.isLocal) albums[index] = album;
+    else if (!albums[index].releaseGroupId) albums[index] = { ...album, ...albums[index], releaseGroupId: album.releaseGroupId };
+  }
+  return albums;
+}
+
+function mergeSearchResultGroups(local, remote) {
   const mergeGroup = (localItems, remoteItems, type) => {
     const result = [...localItems];
     remoteItems.forEach((remoteItem) => {
       const duplicateIndex = result.findIndex((localItem) => {
-        if (memberSearch && type === "album" && localItem.isLocal) {
-          const saved = allAlbums.find(album => Number(album.id) === localItem.savedAlbumId);
-          if (saved && albumIdentityMatches(saved, remoteItem)) return true;
-        }
         if (localItem.externalId && remoteItem.externalId) return localItem.externalId === remoteItem.externalId;
         if (type === "artist") return normaliseCompare(localItem.name) === normaliseCompare(remoteItem.name);
         const sameTitleArtist = normaliseCompare(localItem.title) === normaliseCompare(remoteItem.title) &&
@@ -6350,6 +6425,93 @@ function getPredictiveCatalogue() {
 let searchDebounceTimer = null;
 let globalSearchGeneration = 0;
 let globalSearchAbortController = null;
+let memberAlbumSearch = null;
+const ALBUM_REVEAL_BATCH = 10;
+
+function isCurrentMemberAlbumSearch(state) {
+  return Boolean(state && state === memberAlbumSearch && state.generation === globalSearchGeneration &&
+    isPrivateSessionCurrent(state.session));
+}
+
+function updateMemberAlbumResults(state, { focusIndex } = {}) {
+  if (!isCurrentMemberAlbumSearch(state)) return;
+  const target = globalSearchResults.querySelector("[data-member-album-results]");
+  if (!target) return;
+  const results = JSON.parse(globalSearchResults.dataset.results || "{}");
+  const albums = state.albums.slice(0, state.visible);
+  const page = {
+    hasMore: state.visible < state.albums.length || state.nextOffset !== null,
+    loading: Boolean(state.pageController),
+    message: state.message || ""
+  };
+  const filter = globalSearchResults.querySelector(".active-search-tab")?.dataset.searchFilter || "all";
+  const model = isStageOnePresentation() && window.BOMSearchUI
+    ? buildStageOneSearchModel(state.query, { artists: [], albums, songs: [] }).albums
+    : albums;
+  globalSearchResults.dataset.results = JSON.stringify({ ...results, albums: model });
+  target.innerHTML = state.renderAlbums(model, page);
+  target.classList.toggle("hidden", filter !== "all" && filter !== "albums");
+  if (focusIndex !== undefined && currentSectionId === "searchSection") {
+    (target.querySelector(`.select-result-btn[data-index="${focusIndex}"]`) ||
+      target.querySelector("[data-load-more-albums]:not(:disabled)") ||
+      target.querySelector(`.select-result-btn[data-index="${state.visible - 1}"]`))?.focus({ preventScroll: true });
+  }
+}
+
+async function loadMoreMemberAlbums(state = memberAlbumSearch) {
+  if (!isCurrentMemberAlbumSearch(state) || state.pageController) return;
+  const focusIndex = state.visible;
+  if (state.visible < state.albums.length) {
+    state.visible = Math.min(state.visible + ALBUM_REVEAL_BATCH, state.albums.length);
+    state.message = "";
+    updateMemberAlbumResults(state, { focusIndex });
+    return;
+  }
+  if (state.nextOffset === null) return;
+  const controller = new AbortController();
+  state.pageController = controller;
+  state.message = "";
+  updateMemberAlbumResults(state);
+  try {
+    const result = await invokeMemberCatalogue({ action: "search_album_page", query: state.query, offset: state.nextOffset }, {
+      signal: controller.signal, maxRetries: 1, isWanted: () => isCurrentMemberAlbumSearch(state)
+    });
+    if (!isCurrentMemberAlbumSearch(state)) return;
+    if (!result.ok) throw new Error("Album page temporarily unavailable");
+    const incoming = mapMusicBrainzSearchAlbums(result.results || {}, state.query);
+    const catalogue = await memberSearchCatalogueMatches(incoming);
+    if (!isCurrentMemberAlbumSearch(state)) return;
+    const oldCount = state.albums.length;
+    state.albums = mergeMemberSearchAlbums(state.albums, incoming, catalogue);
+    state.nextOffset = Number.isSafeInteger(result.next_album_offset) && result.next_album_offset > state.nextOffset
+      ? result.next_album_offset : null;
+    state.visible = Math.min(state.visible + ALBUM_REVEAL_BATCH, state.albums.length);
+    if (state.albums.length === oldCount && state.nextOffset !== null) {
+      state.message = "This page had no new eligible albums. Load more to check the next page.";
+    }
+  } catch {
+    state.message = "More albums are temporarily unavailable. Try again.";
+  } finally {
+    state.pageController = null;
+    updateMemberAlbumResults(state, { focusIndex });
+  }
+}
+
+function restoreMemberAlbumSearch(term) {
+  const state = memberAlbumSearch;
+  if (!isCurrentMemberAlbumSearch(state) || state.query !== term ||
+      !globalSearchResults.querySelector("[data-member-album-results]")) return false;
+  selectedItem = null;
+  if (globalSearchInput) globalSearchInput.value = state.query;
+  showOnlySection("searchSection", { preserveSearchFocus: true });
+  window.requestAnimationFrame(() => {
+    if (!isCurrentMemberAlbumSearch(state) || currentSectionId !== "searchSection") return;
+    window.scrollTo({ top: state.scrollY || 0, behavior: "instant" });
+    globalSearchResults.querySelector(`.select-result-btn[data-group="albums"][data-index="${state.openedIndex}"]`)
+      ?.focus({ preventScroll: true });
+  });
+  return true;
+}
 const MUSICBRAINZ_REQUEST_TIMEOUT_MS = 8000;
 
 async function fetchMusicBrainz(url, { signal, timeoutMs = MUSICBRAINZ_REQUEST_TIMEOUT_MS } = {}) {
@@ -6373,6 +6535,8 @@ async function runGlobalSearch(forceOpenBest = false) {
   const query = globalSearchInput?.value.trim();
 
   const searchGeneration = ++globalSearchGeneration;
+  memberAlbumSearch?.pageController?.abort();
+  memberAlbumSearch = null;
   globalSearchAbortController?.abort();
   globalSearchAbortController = null;
 
@@ -6399,6 +6563,7 @@ async function runGlobalSearch(forceOpenBest = false) {
   }
 
   const memberSearch = Boolean(currentUser);
+  const searchSession = capturePrivateSession();
   const guestMusicBrainzPromise = memberSearch ? null : Promise.all([
     fetchMusicBrainz(`https://musicbrainz.org/ws/2/artist/?query=${encodeURIComponent(query)}&fmt=json&limit=15`, { signal: searchController.signal }),
     fetchMusicBrainz(`https://musicbrainz.org/ws/2/release/?query=${encodeURIComponent(query)}&fmt=json&limit=60`, { signal: searchController.signal }),
@@ -6575,9 +6740,29 @@ ${item.versionCount > 1 ? `<div class="result-meta">+ ${item.versionCount - 1} o
 
   }
 
-  function renderAvailableResults(groupedResults) {
+  function renderLegacyMemberAlbums(albums, { hasMore, loading, message }) {
+    return `${albums.length ? `<div class="section-divider" data-group="albums">Albums</div>` : ""}
+      ${albums.map((album, index) => renderResultItem(album, "albums", index)).join("")}
+      ${hasMore ? `<div class="show-more-row"><span class="small" role="status">${escapeHtml(message || "")}</span>
+        <button class="secondary-btn" type="button" data-load-more-albums${loading ? " disabled" : ""}>${loading ? "Loading albums…" : "Load more albums"}</button></div>` : ""}`;
+  }
+
+  function renderAvailableResults(groupedResults, albumPage = null) {
+    if (albumPage) {
+      memberAlbumSearch = {
+        session: capturePrivateSession(), generation: searchGeneration, query,
+        albums: groupedResults.albums, visible: Math.min(5, groupedResults.albums.length),
+        nextOffset: albumPage.nextOffset, message: "",
+        renderAlbums: isStageOnePresentation() && window.BOMSearchUI
+          ? window.BOMSearchUI.renderAlbumSection : renderLegacyMemberAlbums
+      };
+      groupedResults = { ...groupedResults, albums: groupedResults.albums.slice(0, 5) };
+    }
+    const albumPaging = albumPage ? {
+      hasMore: memberAlbumSearch.visible < memberAlbumSearch.albums.length || albumPage.nextOffset !== null
+    } : null;
     if (isStageOnePresentation() && window.BOMSearchUI) {
-      const searchModel = buildStageOneSearchModel(query, groupedResults);
+      const searchModel = { ...buildStageOneSearchModel(query, groupedResults), albumPaging };
       globalSearchResults.dataset.results = JSON.stringify({
         artists: searchModel.artists,
         albums: searchModel.albums,
@@ -6595,7 +6780,8 @@ ${item.versionCount > 1 ? `<div class="result-meta">+ ${item.versionCount - 1} o
         <button class="search-tab" data-search-filter="songs">Tracks</button>
       </div>
       ${renderExpandableSection("Artists", "artists", groupedResults.artists, 5)}
-      ${renderExpandableSection("Albums", "albums", groupedResults.albums, 5)}
+      ${albumPage ? `<div data-member-album-results>${renderLegacyMemberAlbums(groupedResults.albums, albumPaging)}</div>`
+        : renderExpandableSection("Albums", "albums", groupedResults.albums, 5)}
       ${renderExpandableSection("Songs", "songs", groupedResults.songs, 8)}
     `;
   }
@@ -6617,7 +6803,7 @@ ${item.versionCount > 1 ? `<div class="result-meta">+ ${item.versionCount - 1} o
 
   try {
 
-    let artistData, albumData, songData, partialSearch;
+    let artistData, albumData, songData, partialSearch, albumOffset = null;
     if (memberSearch) {
       if (searchController.signal.aborted || searchGeneration !== globalSearchGeneration) return;
       const remote = await invokeMemberCatalogue({ action: "search_metadata", query }, {
@@ -6628,6 +6814,7 @@ ${item.versionCount > 1 ? `<div class="result-meta">+ ${item.versionCount - 1} o
       albumData = remote.results.release || {};
       songData = remote.results.recording || {};
       partialSearch = remote.unavailable?.length > 0;
+      albumOffset = remote.unavailable?.includes("release") ? 0 : remote.next_album_offset ?? null;
     } else {
       const musicBrainzResult = await guestMusicBrainzPromise;
       if (musicBrainzResult.error) throw musicBrainzResult.error;
@@ -6672,107 +6859,8 @@ ${item.versionCount > 1 ? `<div class="result-meta">+ ${item.versionCount - 1} o
 
 
 
-    const rawAlbums = (albumData.releases || []).map((release) => ({
-
-      type: "album",
-
-      title: release.title || "Untitled",
-
-      artist: release["artist-credit"]?.map(a => a.name).join(", ") || "Unknown artist",
-
-      externalId: release.id || "",
-
-      releaseGroupId: release["release-group"]?.id || "",
-
-      releaseDate: release.date || "",
-
-      coverUrl: release.id
-
-        ? `https://coverartarchive.org/release/${release.id}/front-250`
-
-        : "",
-
-      primaryType: release["release-group"]?.["primary-type"] || "",
-
-      secondaryTypes: release["release-group"]?.["secondary-types"] || [],
-
-      status: release.status || "",
-
-      country: release.country || ""
-
-    }));
-
-
-
-    const grouped = {};
-
-
-
-    rawAlbums.forEach((album) => {
-
-      if (
-
-        album.primaryType !== "Album" ||
-
-        album.secondaryTypes.includes("Live") ||
-
-        album.secondaryTypes.includes("Compilation") ||
-
-        album.secondaryTypes.includes("Soundtrack")
-
-      ) return;
-
-
-
-      const groupId = album.releaseGroupId;
-
-      if (!groupId) return;
-
-
-
-      if (!grouped[groupId]) grouped[groupId] = [];
-
-      grouped[groupId].push(album);
-
-    });
-
-
-
-    const albums = sortBySearchScore(
-
-      Object.values(grouped).map(group => {
-
-        return group.sort((a, b) => {
- 
-          const score = (album) => {
-
-            const year = album.releaseDate ? Number(album.releaseDate.slice(0, 4)) : 3000;
-
-            return (
-
-              (album.status === "Official" ? 5 : 0) +
-
-              (album.coverUrl ? 3 : 0) +
-
-              (album.country === "GB" || album.country === "US" ? 2 : 0) -
-
-              year
-
-            );
-
-          };
-
-          return score(b) - score(a);
-
-        })[0];
-
-      }),
-
-      query
-
-    ).slice(0, 30);
-
-
+    const releaseMatches = mapMusicBrainzSearchAlbums(albumData, query);
+    const albums = memberSearch ? releaseMatches : releaseMatches.slice(0, 30);
 
     const queryWords = cleanSearchText(query).split(" ").filter(Boolean);
 
@@ -6920,7 +7008,12 @@ const songs = sortBySearchScore(
 
 
 
-    const groupedResults = mergeSearchResultGroups(localResults, { artists, albums, songs }, { memberSearch });
+    const groupedResults = mergeSearchResultGroups(localResults, { artists, albums: memberSearch ? [] : albums, songs });
+    if (memberSearch) {
+      const catalogue = await memberSearchCatalogueMatches(albums);
+      if (searchGeneration !== globalSearchGeneration || !isPrivateSessionCurrent(searchSession)) return;
+      groupedResults.albums = mergeMemberSearchAlbums(localResults.albums, albums, catalogue);
+    }
 
     globalSearchResults.dataset.results = JSON.stringify(groupedResults);
 
@@ -6971,7 +7064,7 @@ const songs = sortBySearchScore(
 
 
 
-    if (!(memberSearch ? groupedResults.artists.length || groupedResults.albums.length || groupedResults.songs.length :
+    if (!(memberSearch ? albumOffset !== null || groupedResults.artists.length || groupedResults.albums.length || groupedResults.songs.length :
       artists.length || albums.length || songs.length)) {
 
       setMessage(globalSearchMessage, partialSearch ? "Some MusicBrainz results are temporarily unavailable. Search again to retry." : "No results found.");
@@ -6983,7 +7076,7 @@ const songs = sortBySearchScore(
 
     }
 
-    renderAvailableResults(groupedResults);
+    renderAvailableResults(groupedResults, memberSearch ? { nextOffset: albumOffset } : null);
 
 
 
@@ -6992,7 +7085,7 @@ const songs = sortBySearchScore(
       globalSearchMessage,
 
       partialSearch ? "Some MusicBrainz results are temporarily unavailable. Search again to retry." :
-      best && best.score >= 95
+      memberSearch ? "" : best && best.score >= 95
 
         ? "Best match ready. Tap a green heading or Show more to reveal more options."
 
@@ -7007,6 +7100,7 @@ const songs = sortBySearchScore(
     console.error("MusicBrainz search failed", err);
 
     if (localResults.artists.length || localResults.albums.length || localResults.songs.length) {
+      if (memberSearch && isPrivateSessionCurrent(searchSession)) renderAvailableResults(localResults, { nextOffset: 0 });
       setMessage(globalSearchMessage, "Showing Bank of Music results. External results are temporarily unavailable.");
     } else {
       setMessage(globalSearchMessage, memberSearch ? "MusicBrainz search is temporarily unavailable. Search again to retry." : "Search failed.");
@@ -16151,7 +16245,11 @@ if (tabButton) {
     button.classList.toggle("active-search-tab", button === tabButton);
   });
 
+  const memberAlbums = globalSearchResults.querySelector("[data-member-album-results]");
+  memberAlbums?.classList.toggle("hidden", filter !== "all" && filter !== "albums");
+
   globalSearchResults.querySelectorAll("[data-result-group]").forEach((item) => {
+    if (memberAlbums?.contains(item)) return;
     item.classList.toggle(
       "hidden",
       filter !== "all" && item.dataset.resultGroup !== filter
@@ -16166,11 +16264,17 @@ if (tabButton) {
   });
 
   globalSearchResults.querySelectorAll(".show-more-row").forEach((row) => {
+    if (memberAlbums?.contains(row)) return;
     row.classList.toggle("hidden", filter !== "all");
   });
 
   return;
 }
+
+    if (event.target.closest("[data-load-more-albums]")) {
+      await loadMoreMemberAlbums();
+      return;
+    }
 
     const moreButton = event.target.closest(".show-more-results-btn");
 
@@ -16255,6 +16359,15 @@ if (tabButton) {
 
 
     selectedItem = groupedResults[group][index];
+    if (group === "albums" && isCurrentMemberAlbumSearch(memberAlbumSearch)) {
+      const state = memberAlbumSearch;
+      state.scrollY = window.scrollY;
+      state.openedIndex = index;
+      window.history.replaceState({ ...window.history.state, bomStageOneRoute: "search",
+        query: state.query, bomMemberAlbumSearch: state.generation }, "", window.location.href);
+      window.history.pushState({}, "", window.location.href);
+      updateRealShareLinkState(selectedItem);
+    }
     triggerSelectedArtistEasterEgg(selectedItem);
 
 
@@ -19613,8 +19726,8 @@ function bindSelectedAlbumSwipe() {
 
 
 const originalShowOnlySectionV32 = showOnlySection;
-showOnlySection = function(targetId) {
-  originalShowOnlySectionV32(targetId);
+showOnlySection = function(targetId, options) {
+  originalShowOnlySectionV32(targetId, options);
   applySectionTransition(targetId);
   if (targetId === "searchSection") clearRealShareLinkState();
   if (targetId === "settingsSection") {
@@ -19652,6 +19765,8 @@ window.toggleReviewEditor = function () {
 };
 
 window.addEventListener("popstate", async (event) => {
+  if (!isStageOnePresentation() && event.state?.bomMemberAlbumSearch &&
+      restoreMemberAlbumSearch(event.state.query)) return;
   if (event.state?.bomQuickRate) {
     selectedItem = null;
     await openQuickRate(event.state.bomQuickRate, {

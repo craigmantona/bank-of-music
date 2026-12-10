@@ -229,3 +229,38 @@ test("MusicBrainz reader coalesces reads, caches successful responses and defers
   assert.equal(calls.length, 3);
   assert.equal(waits.length, 2);
 });
+
+test("member album paging fetches only releases and advances by the number returned", async () => {
+  const db = await newDatabase();
+  try {
+    await db.exec("set role service_role");
+    const paths = [];
+    const call = makeHandler(db, async url => {
+      const path = new URL(url);
+      paths.push(path);
+      if (path.pathname.endsWith("/release/")) {
+        const offset = Number(path.searchParams.get("offset") || 0);
+        return Response.json({ count: 65, releases: Array.from({ length: offset ? 5 : 60 }, (_, i) => release(offset + i + 1)) });
+      }
+      return Response.json({});
+    });
+
+    const first = await call({ action: "search_metadata", query: "Artist" });
+    assert.equal((await first.json()).next_album_offset, 60);
+    const page = { action: "search_album_page", query: "Artist", offset: 60 };
+    assert.equal((await call(page, false)).status, 401);
+    assert.equal((await call({ ...page, offset: -1 })).status, 400);
+    assert.equal((await call({ ...page, offset: 1.5 })).status, 400);
+    assert.equal(paths.length, 3);
+    const next = await call(page);
+    const body = await next.json();
+    assert.equal(body.next_album_offset, null);
+    assert.equal(body.results.releases.length, 5);
+    assert.equal(paths.length, 4);
+    assert.equal(paths.at(-1).pathname, "/ws/2/release/");
+    assert.equal(paths.at(-1).searchParams.get("offset"), "60");
+    assert.equal(paths.at(-1).searchParams.get("limit"), "60");
+  } finally {
+    await db.close();
+  }
+});

@@ -46,7 +46,13 @@ browser detail caching still applies. The exact-release payload used in
 validation is reused during import. [MusicBrainz API rate-limiting policy](https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting)
 
 Search keeps catalogue results and any successful remote sections when a
-provider section fails. Import starts independently of the preview. Temporary
+provider section fails. Members can reveal prefetched albums in batches of
+ten, then request the next MusicBrainz page with **Load more albums**. Search
+retains existing BOM editions, deduplicates by release group and preserves
+expanded results and the active tab when returning from an album. Guest
+result limits continue to use the existing path.
+
+Import starts independently of the preview. Temporary
 deferrals carry Retry-After and receive up to two automatic retries for the
 album still being viewed. Longer waits or exhausted retries show a retry
 control. After a successful write or an existing-album match, the browser

@@ -81,10 +81,26 @@ function deferred(request: Request, status: string, reason: string, retryAfter: 
 
 const searchLimits = { release: 60, artist: 15, recording: 25 } as const;
 
+function nextAlbumSearchOffset(page: any, offset: number) {
+  const returned = Array.isArray(page?.releases) ? page.releases.length : 0;
+  const next = offset + returned;
+  return returned && Number.isSafeInteger(next) && next < Number(page.count) ? next : null;
+}
+
 async function readMemberMetadata(request: Request, body: Record<string, unknown>) {
-  if (body.action === "search_metadata") {
+  if (body.action === "search_metadata" || body.action === "search_album_page") {
     const query = typeof body.query === "string" ? body.query.trim() : "";
     if (!query || query.length > 200) return json(request, { ok: false, error: "Enter a search of up to 200 characters." }, 400);
+
+    if (body.action === "search_album_page") {
+      const offset = body.offset;
+      if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) {
+        return json(request, { ok: false, error: "A valid album page offset is required." }, 400);
+      }
+      const paging = offset ? `&offset=${offset}` : "";
+      const results = await musicBrainzGet(`/release/?query=${encodeURIComponent(query)}&fmt=json&limit=${searchLimits.release}${paging}`);
+      return json(request, { ok: true, results, next_album_offset: nextAlbumSearchOffset(results, offset) });
+    }
 
     const kinds = body.albums_only ? ["release"] as const : ["release", "artist", "recording"] as const;
     const reads = await Promise.allSettled(kinds.map(kind =>
@@ -103,7 +119,8 @@ async function readMemberMetadata(request: Request, body: Record<string, unknown
     if (unavailable.length === kinds.length) {
       return deferred(request, "temporarily_busy", "musicbrainz_temporarily_unavailable", retryAfter || 3);
     }
-    return json(request, { ok: true, results, unavailable, retry_after_seconds: retryAfter });
+    return json(request, { ok: true, results, unavailable, retry_after_seconds: retryAfter,
+      next_album_offset: body.albums_only ? null : nextAlbumSearchOffset(results.release, 0) });
   }
 
   const id = String(body.id || "").trim().toLowerCase();
@@ -284,7 +301,7 @@ Deno.serve(async (request) => {
   };
 
   try {
-    if (body?.action === "search_metadata" || body?.action === "release_metadata" || body?.action === "release_group_metadata") {
+    if (body?.action === "search_metadata" || body?.action === "search_album_page" || body?.action === "release_metadata" || body?.action === "release_group_metadata") {
       return await readMemberMetadata(request, body);
     }
     if (body?.action === "enrich_album_durations") {
