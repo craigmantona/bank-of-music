@@ -16,7 +16,8 @@ function harness({ albums = [], songs = [], cached = true, detail = release(), f
   autoAddResult = { status: 'needs_correction', reason: 'catalogue_confirmation_required' }, autoAddedAlbum = null, autoAddedSongs = [],
   deferRemoteCommit = false, autoAddError = null, invokeResult, retryTimer = setTimeout } = {}) {
   const db = { albums: structuredClone(albums), songs: structuredClone(songs) }, writes = [], fetches = [], invocations = [], renderedModels = [], reviewAlbumIds = [];
-  let releaseRemoteCommit;
+  let releaseRemoteCommit, resolveSavedRender;
+  const savedRendered = new Promise(resolve => { resolveSavedRender = resolve; });
   const remoteCommit = deferRemoteCommit ? new Promise(resolve => { releaseRemoteCommit = resolve; }) : null;
   let nextId = 100;
   const context = {
@@ -66,6 +67,7 @@ function harness({ albums = [], songs = [], cached = true, detail = release(), f
       context.model = model;
       context.ratingAlbumId = model.albumId;
       reviewAlbumIds.push(model.albumId);
+      if (model.albumId) resolveSavedRender(model);
       return true;
     },
     loadLibrary: async () => { context.allAlbums = structuredClone(db.albums); context.allSongs = structuredClone(db.songs); },
@@ -104,7 +106,7 @@ function harness({ albums = [], songs = [], cached = true, detail = release(), f
   };
   vm.createContext(context);
   vm.runInContext(identitySource + '\n' + saveSource + '\n' + modelSource + '\n' + renderSource, context);
-  return { context, db, writes, fetches, invocations, renderedModels, reviewAlbumIds, releaseRemoteCommit };
+  return { context, db, writes, fetches, invocations, renderedModels, reviewAlbumIds, releaseRemoteCommit, savedRendered };
 }
 test('resolved external search selection renders immediately while safe creation runs in the background', async () => {
   const h = harness(); await h.context.renderSelectedItem();
@@ -186,7 +188,7 @@ test('authenticated unambiguous remote album binds the complete server-created c
   assert.equal(h.writes.length, 0);
 });
 
-test('authoritative catalogue rebind cannot be overwritten by a stale 27-track remote render', async () => {
+test('authoritative catalogue rebind cannot be overwritten by a stale 27-track remote render', { timeout: 2000 }, async () => {
   const remoteTracks = Array.from({ length: 27 }, (_, index) => ({
     position: index + 1,
     title: `Remote track ${index + 1}`,
@@ -211,9 +213,7 @@ test('authoritative catalogue rebind cannot be overwritten by a stale 27-track r
   });
 
   const pendingRemoteRender = h.context.renderSelectedItem();
-  for (let attempt = 0; attempt < 20 && h.context.model?.albumId !== album.id; attempt += 1) {
-    await new Promise(resolve => setImmediate(resolve));
-  }
+  await h.savedRendered;
 
   assert.equal(h.renderedModels[0].albumId, null);
   assert.equal(h.renderedModels[0].tracks.length, 27);
@@ -253,7 +253,7 @@ test('server rate limits produce a retryable state without any client catalogue 
   assert.equal(h.db.songs.length, 0);
 });
 
-test('a busy import retries after Retry-After and a track outage cannot block catalogue creation', async () => {
+test('a busy import retries after Retry-After and a track outage cannot block catalogue creation', { timeout: 2000 }, async () => {
   const waits = [];
   const h = harness({
     failResolution: true,
@@ -266,9 +266,7 @@ test('a busy import retries after Retry-After and a track outage cannot block ca
     retryTimer(callback, wait) { waits.push(wait); return setTimeout(callback, 0); }
   });
   await h.context.renderSelectedItem();
-  for (let attempt = 0; attempt < 20 && h.context.model?.albumId !== 10; attempt += 1) {
-    await new Promise(resolve => setTimeout(resolve, 5));
-  }
+  await h.savedRendered;
   assert.equal(h.context.model?.albumId, 10);
   assert.equal(h.context.selectedItem.catalogueAutoAddStatus, 'ready');
   assert.equal(h.invocations.length, 2);
