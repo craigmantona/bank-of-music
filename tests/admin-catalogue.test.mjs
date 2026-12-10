@@ -407,9 +407,8 @@ test("ordinary member creation uses only the narrow server path", () => {
   const song = app.slice(app.indexOf("async function autoSaveSelectedSong()"), app.indexOf("const albumAutoSaveInFlight"));
   const album = app.slice(app.indexOf("async function autoSaveSelectedAlbum()"), app.indexOf("async function importSelectedAlbum()"));
   assert.ok(song.indexOf("return savedSong || null;") < song.indexOf('.from("songs")'));
-  const activeAlbum = album.slice(0, album.indexOf("const key ="));
-  assert.match(activeAlbum, /functions\.invoke\("remote-album-catalogue"/);
-  assert.doesNotMatch(activeAlbum, /\.from\(["'](?:albums|songs)["']\)/);
+  assert.match(album, /invokeMemberCatalogue\(\{ release_id: releaseId/);
+  assert.doesNotMatch(album, /\.from\(["'](?:albums|songs)["']\)/);
   assert.match(app, /This album needs catalogue confirmation before ratings can be saved/);
   assert.match(app, /Legacy direct import is intentionally retired[\s\S]*window\.BOMAdminCatalogue\?\.render\(\);[\s\S]*return;/);
 });

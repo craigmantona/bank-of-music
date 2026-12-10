@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const [app, publicApp, edge, catalogueCore, migration, rateLimitMigration, outcomeLimitMigration, repeatedOccurrenceMigration, adminEdge, deleteMigration, exclusionMigration, occurrenceTests, quickRateTests, scheduledWorkflow] = await Promise.all([
+const [app, publicApp, edge, catalogueCore, migration, rateLimitMigration, outcomeLimitMigration, capacityMigration, repeatedOccurrenceMigration, adminEdge, deleteMigration, exclusionMigration, occurrenceTests, quickRateTests, scheduledWorkflow] = await Promise.all([
   readFile(new URL("../app.js", import.meta.url), "utf8"),
   readFile(new URL("../public/app.js", import.meta.url), "utf8"),
   readFile(new URL("../supabase/functions/remote-album-catalogue/index.ts", import.meta.url), "utf8"),
@@ -10,6 +10,7 @@ const [app, publicApp, edge, catalogueCore, migration, rateLimitMigration, outco
   readFile(new URL("../supabase/migrations/20260928121724_authenticated_remote_album_creation.sql", import.meta.url), "utf8"),
   readFile(new URL("../supabase/migrations/20261117160000_remote_album_import_rate_limit.sql", import.meta.url), "utf8"),
   readFile(new URL("../supabase/migrations/20261118210000_outcome_aware_remote_album_import_limits.sql", import.meta.url), "utf8"),
+  readFile(new URL("../supabase/migrations/20261210123924_member_album_import_capacity.sql", import.meta.url), "utf8"),
   readFile(new URL("../supabase/migrations/20261118150843_allow_repeated_album_track_occurrences.sql", import.meta.url), "utf8"),
   readFile(new URL("../supabase/functions/admin-catalogue/index.ts", import.meta.url), "utf8"),
   readFile(new URL("../supabase/migrations/20260927160832_admin_catalogue_delete_album.sql", import.meta.url), "utf8"),
@@ -23,8 +24,8 @@ const saveSource = app.slice(app.indexOf("const albumAutoSaveInFlight"), app.ind
 const albumRender = app.slice(app.indexOf("async function renderSelectedItem"), app.indexOf("function getSavedAlbumByTitleArtist"));
 
 test("ordinary users receive only an exact-release server-side catalogue operation", () => {
-  assert.match(edge, /requireAuthenticatedUser\(request\)/);
-  assert.ok(edge.indexOf("requireAuthenticatedUser(request)") < edge.indexOf("await request.json()"));
+  assert.match(edge, /requireAuthenticatedUser\(request, \{ allowAnonymous: false \}\)/);
+  assert.ok(edge.indexOf("await requireAuthenticatedUser(request,") < edge.indexOf("await request.json()"));
   assert.match(edge, /Valid JSON is required\./);
   assert.match(edge, /release_id/);
   assert.match(edge, /release_group_id/);
@@ -108,50 +109,35 @@ test("only a deliberate album detail render triggers automatic creation", () => 
 });
 
 test("client performs no direct catalogue writes and coalesces concurrent release requests", () => {
-  const activeSource = saveSource.slice(0, saveSource.indexOf("const key ="));
-  assert.match(activeSource, /albumAutoSaveInFlight\.has\(requestKey\)/);
+  const activeSource = saveSource;
+  assert.match(activeSource, /albumAutoSaveInFlight\.get\(requestKey\)/);
   assert.match(activeSource, /functions\.invoke\("remote-album-catalogue"/);
   assert.doesNotMatch(activeSource, /\.from\(["'](?:albums|songs)["']\)/);
 });
 
-test("existing albums remain free while new imports use outcome-aware server-side limits", () => {
+test("existing albums bypass import capacity and MusicBrainz", () => {
   assert.match(edge, /reserve_remote_album_import_slot/);
   assert.match(edge, /complete_remote_album_import_slot/);
-  assert.match(edge, /authorization\.userId/);
-  assert.match(edge, /status: "rate_limited"/);
-  assert.match(edge, /}, 429, \{ "Retry-After": String\(retryAfter\) \}\)/);
   const existingLookup = edge.indexOf("const existingRequestedAlbum = await findExistingByRequestedIdentity");
   const reservation = edge.indexOf("const importSlot = await reserveUserImportSlot", existingLookup);
   const upstreamLookup = edge.indexOf("const exactRelease = await musicBrainzGet", reservation);
   assert.ok(existingLookup >= 0 && reservation > existingLookup);
   assert.ok(upstreamLookup > reservation);
-  assert.match(outcomeLimitMigration, /outcome = 'succeeded'[\s\S]*v_count >= 50/);
-  assert.match(outcomeLimitMigration, /v_count >= 100/);
-  assert.match(outcomeLimitMigration, /v_count >= 20/);
-  assert.match(outcomeLimitMigration, /outcome = 'transient_failure'[\s\S]*v_count >= 8/);
-  assert.match(outcomeLimitMigration, /outcome = 'invalid_failure'[\s\S]*v_count >= 10/);
-  assert.match(outcomeLimitMigration, /remote_album_import_leases/);
-  assert.match(outcomeLimitMigration, /'reason', 'release_in_progress'/);
-  assert.match(outcomeLimitMigration, /'reason', 'global_capacity'/);
-  assert.match(outcomeLimitMigration, /pg_advisory_xact_lock\(hashtextextended\('bom-remote-album-global-capacity'/);
   assert.match(outcomeLimitMigration, /enable row level security/);
   assert.match(outcomeLimitMigration, /revoke all on function public\.reserve_remote_album_import_slot\(uuid, uuid, uuid\) from public, anon, authenticated/);
   assert.match(outcomeLimitMigration, /grant execute on function public\.complete_remote_album_import_slot\(uuid, uuid, text\) to service_role/);
   assert.match(rateLimitMigration, /enable row level security/);
-  assert.doesNotMatch(outcomeLimitMigration, /(?:update|delete from|insert into) public\.(?:albums|songs|ratings|song_ratings|profiles)/i);
+  assert.doesNotMatch(capacityMigration, /(?:update|delete from|insert into) public\.(?:albums|songs|ratings|song_ratings|profiles)/i);
 });
 
 test("loading failures, coalescing, capacity and rate limits stay retryable states", () => {
-  assert.match(edge, /\{ ok: false, status: "failed", \.\.\.failure \}, 503/);
-  assert.match(edge, /status: "import_in_progress"/);
-  assert.match(edge, /status: "temporarily_busy"/);
-  assert.match(app, /catalogueAutoAddStatus === "rate_limited"/);
-  assert.match(app, /catalogueAutoAddStatus === "import_in_progress"/);
-  assert.match(app, /catalogueAutoAddStatus === "temporarily_busy"/);
+  assert.match(edge, /"Retry-After": String\(retryAfter\)/);
+  assert.match(edge, /deferred\(request, "import_in_progress"/);
+  assert.match(edge, /deferred\(request, "temporarily_busy"/);
+  assert.match(edge, /deferred\(request, "rate_limited"/);
   assert.match(app, /data-bom-action="retry-album-import"/);
   const retry = app.slice(app.indexOf("window.addEventListener(\"click\""), app.indexOf("v33: profile average rating"));
   assert.match(retry, /delete selectedItem\.catalogueAutoAddStarted/);
-  assert.match(retry, /delete selectedItem\.catalogueAutoAddStatus/);
   assert.match(retry, /void renderSelectedItem\(\)/);
 });
 

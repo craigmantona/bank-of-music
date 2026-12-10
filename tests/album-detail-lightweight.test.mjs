@@ -39,7 +39,7 @@ test("canonical and MusicBrainz duplicate occurrences remain available for ratin
 
 test("lightweight album data never marks the full catalogue ready", () => {
   assert.doesNotMatch(loader, /fullCatalogueReady\s*=\s*true/);
-  assert.match(loader, /if \(fullCatalogueReady \|\| selection\?\.type !== "album"\) return null/);
+  assert.match(loader, /if \(\(!force && fullCatalogueReady\) \|\| selection\?\.type !== "album"\) return null/);
 });
 
 test("direct saved album links can resolve by id without catalogue state", () => {

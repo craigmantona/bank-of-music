@@ -41,5 +41,5 @@ test("logged-out catalogue auto-save exits before any Supabase write", async () 
   assert.ok(song.indexOf("if (!currentUser) return null;") >= 0);
   assert.ok(album.indexOf("if (!currentUser) return null;") >= 0);
   assert.ok(song.indexOf("if (!currentUser) return null;") < song.indexOf('.from("songs")'));
-  assert.ok(album.indexOf("if (!currentUser) return null;") < album.indexOf('.from("albums")'));
+  assert.ok(album.indexOf("if (!currentUser) return null;") < album.indexOf("invokeMemberCatalogue("));
 });

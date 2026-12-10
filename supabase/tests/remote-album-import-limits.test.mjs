@@ -12,6 +12,11 @@ const outcomeMigration = await readFile(
   "utf8"
 );
 
+const capacityMigration = await readFile(
+  new URL("../migrations/20261210123924_member_album_import_capacity.sql", import.meta.url),
+  "utf8"
+);
+
 const USER_A = "11111111-1111-4111-8111-111111111111";
 const USER_B = "22222222-2222-4222-8222-222222222222";
 const USER_C = "33333333-3333-4333-8333-333333333333";
@@ -40,6 +45,13 @@ async function fixture({ legacyAttempts = 0 } = {}) {
       from generate_series(1,${legacyAttempts})`);
   }
   await db.exec(outcomeMigration);
+  await db.exec(`
+    create table public.catalogue_worker_state(
+      singleton boolean primary key, next_musicbrainz_at timestamptz not null default '-infinity'
+    );
+    grant select, insert, update on public.catalogue_worker_state to service_role;
+  `);
+  await db.exec(capacityMigration);
   return db;
 }
 
@@ -116,26 +128,18 @@ test("the same release is coalesced and a user cannot occupy two importer leases
   }
 });
 
-test("successful imports have a generous 50/day user budget and a 100/day global ceiling", async () => {
-  const db = await fixture();
+test("one member completes 105 consecutive imports inside both former time windows", async () => {
+  const db = await fixture({ legacyAttempts: 20 });
   try {
-    await db.exec(`
-      insert into remote_album_import_attempts(user_id,release_id,outcome,attempted_at,completed_at)
-      select '${USER_A}', gen_random_uuid(), 'succeeded', clock_timestamp() - interval '1 hour', clock_timestamp()
-      from generate_series(1,50);
-    `);
-    const userLimited = await reserve(db, USER_A, RELEASE_A);
-    assert.equal(userLimited.allowed, false);
-    assert.equal(userLimited.reason, "success_budget");
-
-    await db.exec(`
-      insert into remote_album_import_attempts(user_id,release_id,outcome,attempted_at,completed_at)
-      select '${USER_B}', gen_random_uuid(), 'succeeded', clock_timestamp() - interval '1 hour', clock_timestamp()
-      from generate_series(1,50);
-    `);
-    const globallyLimited = await reserve(db, USER_C, RELEASE_B);
-    assert.equal(globallyLimited.allowed, false);
-    assert.equal(globallyLimited.reason, "global_success_budget");
+    for (let i = 0; i < 105; i += 1) {
+      const slot = await reserve(db, USER_A, crypto.randomUUID(), crypto.randomUUID());
+      assert.equal(slot.allowed, true, `reservation ${i + 1}: ${JSON.stringify(slot)}`);
+      assert.equal((await complete(db, USER_A, slot.lease_token, "succeeded")).completed, true);
+    }
+    assert.deepEqual((await db.query(`
+      select count(*)::int n, bool_and(attempted_at > now() - interval '10 minutes') during_original_window
+      from remote_album_import_attempts where outcome = 'succeeded'
+    `)).rows[0], { n: 105, during_original_window: true });
   } finally {
     await db.close();
   }
@@ -172,56 +176,46 @@ test("global leases bound MusicBrainz queue depth and expired work releases capa
   }
 });
 
-test("the distinct-start ceiling targets automation without spending success quota", async () => {
+test("eight recent invalid releases cool down only the affected member and expire after one minute", async () => {
   const db = await fixture();
   try {
-    await db.exec(`
-      insert into remote_album_import_attempts(user_id,release_id,outcome,attempted_at,completed_at)
-      select '${USER_A}', gen_random_uuid(), 'already_exists', clock_timestamp() - interval '1 minute', clock_timestamp()
-      from generate_series(1,20);
-    `);
+    for (let i = 0; i < 16; i += 1) {
+      const slot = await reserve(db, USER_A, crypto.randomUUID());
+      assert.equal(slot.allowed, true);
+      await complete(db, USER_A, slot.lease_token, i < 8 ? "transient_failure" : "invalid_failure");
+    }
     const limited = await reserve(db, USER_A, RELEASE_A);
-    assert.equal(limited.allowed, false);
-    assert.equal(limited.reason, "start_budget");
-    assert.equal((await db.query(
-      "select count(*)::int n from remote_album_import_attempts where outcome='succeeded'"
-    )).rows[0].n, 0);
+    assert.equal(limited.reason, "recent_invalid_releases");
+    assert.ok(limited.retry_after_seconds > 0 && limited.retry_after_seconds <= 60);
+    assert.equal((await reserve(db, USER_B, RELEASE_B)).allowed, true);
+    await db.exec("update remote_album_import_attempts set completed_at = clock_timestamp() - interval '61 seconds' where completed_at is not null");
+    assert.equal((await reserve(db, USER_A, RELEASE_A)).allowed, true);
   } finally {
     await db.close();
   }
 });
 
-test("transient and invalid failures use separate budgets and never consume success allowance", async () => {
+test("member MusicBrainz claims pace requests, respect shared slots and honour provider backoff", async () => {
   const db = await fixture();
   try {
-    await db.exec(`
-      insert into remote_album_import_attempts(user_id,release_id,outcome,attempted_at,completed_at)
-      select '${USER_A}', gen_random_uuid(), 'succeeded', clock_timestamp() - interval '1 hour', clock_timestamp()
-      from generate_series(1,49);
-      insert into remote_album_import_attempts(user_id,release_id,outcome,attempted_at,completed_at)
-      select '${USER_A}', gen_random_uuid(), 'transient_failure', clock_timestamp() - interval '1 minute', clock_timestamp()
-      from generate_series(1,7);
-    `);
-    const finalFailureAllowance = await reserve(db, USER_A, RELEASE_A);
-    assert.equal(finalFailureAllowance.allowed, true);
-    await complete(db, USER_A, finalFailureAllowance.lease_token, "transient_failure");
-
-    const failureLimited = await reserve(db, USER_A, RELEASE_B);
-    assert.equal(failureLimited.allowed, false);
-    assert.equal(failureLimited.reason, "failure_budget");
-    assert.equal((await db.query(
-      "select count(*)::int n from remote_album_import_attempts where outcome='succeeded' and user_id=$1",
-      [USER_A]
-    )).rows[0].n, 49);
-
-    await db.exec(`
-      insert into remote_album_import_attempts(user_id,release_id,outcome,attempted_at,completed_at)
-      select '${USER_B}', gen_random_uuid(), 'invalid_failure', clock_timestamp() - interval '30 minutes', clock_timestamp()
-      from generate_series(1,10);
-    `);
-    const invalidLimited = await reserve(db, USER_B, RELEASE_B);
-    assert.equal(invalidLimited.allowed, false);
-    assert.equal(invalidLimited.reason, "invalid_budget");
+    const claim = async (seconds = null) => (await db.query(
+      "select claim_member_musicbrainz_slot($1) wait", [seconds]
+    )).rows[0].wait;
+    await db.exec("set role service_role");
+    assert.equal(await claim(), 0);
+    const wait = await claim();
+    assert.ok(wait > 0 && wait <= 1100);
+    const before = (await db.query("select next_musicbrainz_at::text from catalogue_worker_state")).rows;
+    await claim(17);
+    assert.ok(await claim() > 15_000);
+    assert.deepEqual((await db.query("select next_musicbrainz_at::text from catalogue_worker_state")).rows, before);
+    await db.exec("update catalogue_worker_state set member_musicbrainz_retry_at = '-infinity', next_musicbrainz_at = clock_timestamp() + interval '5 seconds'");
+    assert.ok(await claim() > 4000);
+    await db.exec("update catalogue_worker_state set next_musicbrainz_at = '-infinity'");
+    assert.equal(await claim(), 0);
+    await db.exec("reset role");
+    await db.exec("set role authenticated");
+    await assert.rejects(claim(), /permission denied/i);
   } finally {
     await db.close();
   }

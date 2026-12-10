@@ -1,5 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { getAdminKey, requireAuthenticatedUser } from "../_shared/authorization.ts";
+import { createMusicBrainzReader, MusicBrainzError } from "./musicbrainz.ts";
 import { catalogueFetch, musicBrainzIdentity } from "../_shared/catalogue-worker.ts";
 import {
   normaliseCatalogueText,
@@ -28,6 +29,7 @@ function corsHeaders(request: Request) {
     ...(allowed ? { "Access-Control-Allow-Origin": origin } : {}),
     "Access-Control-Allow-Methods": "POST, OPTIONS",
     "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
+    "Access-Control-Expose-Headers": "Retry-After",
     "Content-Type": "application/json",
     "Vary": "Origin"
   };
@@ -60,27 +62,56 @@ function catalogueFailureReason(error: any) {
   return { reason: "catalogue_creation_failed", retryable: true };
 }
 
-async function reserveMusicBrainzSlot() {
-  const { data, error } = await service.rpc("admin_catalogue_musicbrainz_slot");
-  if (error) throw new Error("MusicBrainz coordination failed");
-  const wait = Math.max(0, Number(data || 0));
-  if (wait) await new Promise(resolve => setTimeout(resolve, wait));
+const musicBrainzGet = createMusicBrainzReader({
+  async claimSlot(retryAfter) {
+    const { data, error } = await service.rpc("claim_member_musicbrainz_slot", {
+      p_retry_after_seconds: retryAfter ?? null
+    });
+    if (error || typeof data !== "number") throw new MusicBrainzError(503, 3);
+    return data;
+  },
+  fetch: catalogueFetch,
+  userAgent: musicBrainzUserAgent
+});
+
+function deferred(request: Request, status: string, reason: string, retryAfter: number, httpStatus = 503) {
+  return json(request, { ok: false, status, reason, retry_after_seconds: retryAfter },
+    httpStatus, { "Retry-After": String(retryAfter) });
 }
 
-async function musicBrainzGet(path: string) {
-  let lastError: unknown;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    await reserveMusicBrainzSlot();
-    const response = await catalogueFetch(`https://musicbrainz.org/ws/2${path}`, {
-      headers: { Accept: "application/json", "User-Agent": musicBrainzUserAgent }
+const searchLimits = { release: 60, artist: 15, recording: 25 } as const;
+
+async function readMemberMetadata(request: Request, body: Record<string, unknown>) {
+  if (body.action === "search_metadata") {
+    const query = typeof body.query === "string" ? body.query.trim() : "";
+    if (!query || query.length > 200) return json(request, { ok: false, error: "Enter a search of up to 200 characters." }, 400);
+
+    const kinds = body.albums_only ? ["release"] as const : ["release", "artist", "recording"] as const;
+    const reads = await Promise.allSettled(kinds.map(kind =>
+      musicBrainzGet(`/${kind}/?query=${encodeURIComponent(query)}&fmt=json&limit=${body.albums_only ? 5 : searchLimits[kind]}`)
+    ));
+    const results: Record<string, unknown> = {};
+    const unavailable: string[] = [];
+    let retryAfter = 0;
+    reads.forEach((read, index) => {
+      if (read.status === "fulfilled") results[kinds[index]] = read.value;
+      else {
+        unavailable.push(kinds[index]);
+        retryAfter = Math.max(retryAfter, read.reason instanceof MusicBrainzError ? read.reason.retryAfter : 3);
+      }
     });
-    if (response.ok) return response.json();
-    await response.body?.cancel();
-    lastError = new Error(`MusicBrainz ${response.status}`);
-    if (![429, 502, 503, 504].includes(response.status)) break;
-    await new Promise(resolve => setTimeout(resolve, 1200 * (attempt + 1)));
+    if (unavailable.length === kinds.length) {
+      return deferred(request, "temporarily_busy", "musicbrainz_temporarily_unavailable", retryAfter || 3);
+    }
+    return json(request, { ok: true, results, unavailable, retry_after_seconds: retryAfter });
   }
-  throw lastError || new Error("MusicBrainz request failed");
+
+  const id = String(body.id || "").trim().toLowerCase();
+  if (!uuid(id)) return json(request, { ok: false, error: "A valid MusicBrainz identity is required." }, 400);
+  const path = body.action === "release_metadata"
+    ? `/release/${id}?inc=recordings+artist-credits+release-groups&fmt=json`
+    : `/release-group/${id}?inc=releases&fmt=json`;
+  return json(request, { ok: true, metadata: await musicBrainzGet(path) });
 }
 
 async function artworkAvailable(url: string) {
@@ -231,7 +262,7 @@ Deno.serve(async (request) => {
   if (request.method !== "POST") return json(request, { ok: false, error: "Method not allowed." }, 405);
   if (!supabaseUrl || !serviceKey) return json(request, { ok: false, error: "Catalogue service is unavailable." }, 503);
 
-  const authorization = await requireAuthenticatedUser(request);
+  const authorization = await requireAuthenticatedUser(request, { allowAnonymous: false });
   if (!authorization.ok) {
     const denied = authorization.response;
     return json(request, await denied.clone().json(), denied.status);
@@ -253,6 +284,9 @@ Deno.serve(async (request) => {
   };
 
   try {
+    if (body?.action === "search_metadata" || body?.action === "release_metadata" || body?.action === "release_group_metadata") {
+      return await readMemberMetadata(request, body);
+    }
     if (body?.action === "enrich_album_durations") {
       const albumId = Number(body.album_id);
       if (!Number.isSafeInteger(albumId) || albumId <= 0) {
@@ -282,28 +316,11 @@ Deno.serve(async (request) => {
     if (!importSlot.allowed) {
       const retryAfter = Math.max(1, Math.ceil(Number(importSlot.retry_after_seconds || 5)));
       const reason = String(importSlot.reason || "import_capacity_unavailable");
-      if (reason === "release_in_progress") {
-        return json(request, {
-          ok: false,
-          status: "import_in_progress",
-          reason,
-          retry_after_seconds: retryAfter
-        }, 409, { "Retry-After": String(retryAfter) });
-      }
+      if (reason === "release_in_progress") return deferred(request, "import_in_progress", reason, retryAfter, 409);
       if (reason === "user_import_in_progress" || reason === "global_capacity") {
-        return json(request, {
-          ok: false,
-          status: "temporarily_busy",
-          reason,
-          retry_after_seconds: retryAfter
-        }, 503, { "Retry-After": String(retryAfter) });
+        return deferred(request, "temporarily_busy", reason, retryAfter);
       }
-      return json(request, {
-        ok: false,
-        status: "rate_limited",
-        reason,
-        retry_after_seconds: retryAfter
-      }, 429, { "Retry-After": String(retryAfter) });
+      return deferred(request, "rate_limited", reason, retryAfter, 429);
     }
     activeImportSlot = importSlot;
 
@@ -324,12 +341,18 @@ Deno.serve(async (request) => {
       return json(request, { ok: true, status: "needs_correction", reason: "release_group_excluded_by_administrator" });
     }
 
+    // The generic resolver treats a failed group lookup as a missing group.
+    // Check it here so temporary provider failures remain retryable.
+    const groupPath = `/release-group/${groupId}?inc=artist-credits&fmt=json`;
+    const releaseGroup = await musicBrainzGet(groupPath);
+    const exactPath = `/release/${releaseId}?inc=recordings+artist-credits+release-groups&fmt=json`;
     const preview: any = await resolveRequestedAlbum({
       artist,
       // Edition qualifiers such as "(Deluxe)" belong to the release. Group
       // eligibility must compare the canonical release-group title instead.
       request: { title: releaseGroupTitle, release_group_id: groupId, release_id: releaseId },
-      musicBrainzGet,
+      musicBrainzGet: path => path === groupPath ? Promise.resolve(releaseGroup) :
+        path === exactPath ? Promise.resolve(exactRelease) : musicBrainzGet(path),
       findExisting,
       artworkAvailable
     });
@@ -374,6 +397,14 @@ Deno.serve(async (request) => {
     await completeImport(data?.status === "added" ? "succeeded" : "already_exists");
     return json(request, { ok: true, ...data });
   } catch (error) {
+    if (error instanceof MusicBrainzError) {
+      if (error.status === 404) {
+        await completeImport("invalid_failure");
+        return json(request, { ok: false, status: "needs_correction", reason: "musicbrainz_release_not_found" }, 404);
+      }
+      await completeImport("transient_failure");
+      return deferred(request, "temporarily_busy", "musicbrainz_temporarily_unavailable", error.retryAfter || 3);
+    }
     const failure = catalogueFailureReason(error);
     await completeImport("transient_failure");
     console.warn("Remote album catalogue request failed", failure.reason);
