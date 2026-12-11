@@ -47,6 +47,7 @@ test("release-group navigation retries a transient failure and caches the concre
   ];
   const calls = [];
   const context = {
+    currentUser: null,
     Map,
     fetchMusicBrainz: async url => { calls.push(url); return responses.shift(); },
     window: { setTimeout(callback) { callback(); } }
@@ -65,6 +66,7 @@ test("album detail retrieval retries transient release failures and coalesces co
   ];
   const calls = [];
   const context = {
+    currentUser: null,
     Map,
     albumTrackCache: {},
     albumTrackDetailPromises: new Map(),
@@ -90,6 +92,7 @@ test("a permanent album detail failure keeps Retry available with the original i
     { status: 200, ok: true, async json() { return detail; } }
   ];
   const context = {
+    currentUser: null,
     Map,
     albumTrackCache: {},
     albumTrackDetailPromises: new Map(),

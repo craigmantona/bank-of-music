@@ -14,9 +14,10 @@ const selection = () => ({ type: 'album', title: 'Resolved Album', artist: 'An A
 const saved = () => ({ id: 10, title: 'Resolved Album', artist: 'An Artist', external_source: 'musicbrainz', external_id: 'release-1', musicbrainz_release_group_id: 'group-1', cover_art_url: 'saved-cover.jpg' });
 function harness({ albums = [], songs = [], cached = true, detail = release(), failResolution = false, beforeAlbumWrite,
   autoAddResult = { status: 'needs_correction', reason: 'catalogue_confirmation_required' }, autoAddedAlbum = null, autoAddedSongs = [],
-  deferRemoteCommit = false, autoAddError = null } = {}) {
+  deferRemoteCommit = false, autoAddError = null, invokeResult, retryTimer = setTimeout, stageOne = true } = {}) {
   const db = { albums: structuredClone(albums), songs: structuredClone(songs) }, writes = [], fetches = [], invocations = [], renderedModels = [], reviewAlbumIds = [];
-  let releaseRemoteCommit;
+  let releaseRemoteCommit, resolveSavedRender;
+  const savedRendered = new Promise(resolve => { resolveSavedRender = resolve; });
   const remoteCommit = deferRemoteCommit ? new Promise(resolve => { releaseRemoteCommit = resolve; }) : null;
   let nextId = 100;
   const context = {
@@ -29,7 +30,7 @@ function harness({ albums = [], songs = [], cached = true, detail = release(), f
     isPrivateSessionCurrent: snapshot => Boolean(snapshot) &&
       snapshot.generation === context.privateSessionGeneration &&
       snapshot.userId === String(context.currentUser?.id || ''),
-    console: { warn() {}, error() {} }, albumTrackCache: {}, releaseGroupCoverCache: {}, selectedItemDetail: { innerHTML: '' }, window: { setTimeout },
+    console: { warn() {}, error() {} }, albumTrackCache: {}, releaseGroupCoverCache: {}, selectedItemDetail: { innerHTML: '', insertAdjacentHTML() {} }, window: { setTimeout: retryTimer },
     spotifyAlbumRenderRequestGeneration: 0, disposeSpotifyAlbumPlayer() {},
     predictiveCataloguePromise: Promise.resolve([]), predictiveCatalogueLoadedAt: 1,
     normaliseText: value => String(value || '').trim().replace(/\s+/g, ' '),
@@ -40,8 +41,17 @@ function harness({ albums = [], songs = [], cached = true, detail = release(), f
     fetchAlbumDetail: async id => { fetches.push(id); if (failResolution) throw Error('MusicBrainz unavailable'); context.albumTrackCache[id] = detail; return detail; },
     getStoredAlbumDetail: () => null,
     fetchReleaseGroupCover: async () => '',
-    updateStickyPlayer() {}, renderLoadingSkeleton() {}, escapeHtml: value => String(value), loadAlbumDetailData: async () => null,
-    isStageOnePresentation: () => true,
+    updateStickyPlayer() {}, renderLoadingSkeleton() {}, escapeHtml: value => String(value),
+    loadAlbumDetailData: async ({ savedAlbumId }) => {
+      const album = db.albums.find(row => row.id === savedAlbumId);
+      if (!album) return null;
+      const songs = db.songs.filter(song => song.album_id === savedAlbumId);
+      context.allAlbums = [...context.allAlbums.filter(row => row.id !== savedAlbumId), album];
+      context.allSongs = [...context.allSongs.filter(row => row.album_id !== savedAlbumId), ...songs];
+      return { album, songs };
+    },
+    isStageOnePresentation: () => stageOne,
+    renderStarSelector: id => `<button data-legacy-rating="${id}">Rate</button>`,
     getAlbumAverage: id => ({ avg: 8, count: 1, id }), getYourAlbumRating: () => null,
     buildStageOneAlbumTrackModels: (detail, albumId) => (detail.media || []).flatMap(m => (m.tracks || []).map(t => ({title:t.title,albumId}))),
     renderRemoteAlbumCatalogueStatus: () => '<span>Preparing ratings…</span>',
@@ -58,12 +68,16 @@ function harness({ albums = [], songs = [], cached = true, detail = release(), f
       context.model = model;
       context.ratingAlbumId = model.albumId;
       reviewAlbumIds.push(model.albumId);
+      if (model.albumId) resolveSavedRender(model);
       return true;
     },
     loadLibrary: async () => { context.allAlbums = structuredClone(db.albums); context.allSongs = structuredClone(db.songs); },
     renderLibrary() {}, renderRecommendations() {}, invalidatePredictiveCatalogue() {},
     supabaseClient: { functions: { async invoke(name, options) {
       invocations.push({ name, body: structuredClone(options?.body || {}) });
+      if (deferRemoteCommit) await new Promise(resolve => setImmediate(resolve));
+      const response = invokeResult?.(invocations.length);
+      if (response) return response;
       if (autoAddedAlbum && !db.albums.some(album => Number(album.id) === Number(autoAddedAlbum.id))) {
         db.albums.push(structuredClone(autoAddedAlbum));
         db.songs.push(...structuredClone(autoAddedSongs));
@@ -93,7 +107,7 @@ function harness({ albums = [], songs = [], cached = true, detail = release(), f
   };
   vm.createContext(context);
   vm.runInContext(identitySource + '\n' + saveSource + '\n' + modelSource + '\n' + renderSource, context);
-  return { context, db, writes, fetches, invocations, renderedModels, reviewAlbumIds, releaseRemoteCommit };
+  return { context, db, writes, fetches, invocations, renderedModels, reviewAlbumIds, releaseRemoteCommit, savedRendered };
 }
 test('resolved external search selection renders immediately while safe creation runs in the background', async () => {
   const h = harness(); await h.context.renderSelectedItem();
@@ -175,7 +189,7 @@ test('authenticated unambiguous remote album binds the complete server-created c
   assert.equal(h.writes.length, 0);
 });
 
-test('authoritative catalogue rebind cannot be overwritten by a stale 27-track remote render', async () => {
+test('authoritative catalogue rebind cannot be overwritten by a stale 27-track remote render', { timeout: 2000 }, async () => {
   const remoteTracks = Array.from({ length: 27 }, (_, index) => ({
     position: index + 1,
     title: `Remote track ${index + 1}`,
@@ -200,9 +214,7 @@ test('authoritative catalogue rebind cannot be overwritten by a stale 27-track r
   });
 
   const pendingRemoteRender = h.context.renderSelectedItem();
-  for (let attempt = 0; attempt < 20 && h.context.model?.albumId !== album.id; attempt += 1) {
-    await new Promise(resolve => setImmediate(resolve));
-  }
+  await h.savedRendered;
 
   assert.equal(h.renderedModels[0].albumId, null);
   assert.equal(h.renderedModels[0].tracks.length, 27);
@@ -235,8 +247,66 @@ test('server rate limits produce a retryable state without any client catalogue 
   const h = harness({ autoAddError: error });
   assert.equal(await h.context.autoSaveSelectedAlbum(), null);
   assert.equal(h.context.selectedItem.catalogueAutoAddStatus, 'rate_limited');
-  assert.equal(h.context.selectedItem.catalogueAutoAddRetryAfter, 321);
+  assert.ok(h.context.selectedItem.catalogueAutoAddRetryAt >= Date.now() + 320_000);
+  assert.equal(h.invocations.length, 1);
   assert.equal(h.writes.length, 0);
   assert.equal(h.db.albums.length, 0);
   assert.equal(h.db.songs.length, 0);
+});
+
+test('a busy import retries after Retry-After and a track outage cannot block catalogue creation', { timeout: 2000 }, async () => {
+  const waits = [];
+  const h = harness({
+    failResolution: true,
+    autoAddResult: { status: 'added', album_id: 10 },
+    autoAddedAlbum: saved(),
+    autoAddedSongs: [{ id: 20, album_id: 10, title: 'Saved track' }],
+    invokeResult: count => count === 1 ? {
+      error: { context: new Response(JSON.stringify({ status: 'temporarily_busy', retry_after_seconds: 5 }), { status: 503 }) }
+    } : null,
+    retryTimer(callback, wait) { waits.push(wait); return setTimeout(callback, 0); }
+  });
+  await h.context.renderSelectedItem();
+  await h.savedRendered;
+  assert.equal(h.context.model?.albumId, 10);
+  assert.equal(h.context.selectedItem.catalogueAutoAddStatus, 'ready');
+  assert.equal(h.invocations.length, 2);
+  assert.ok(waits.some(wait => wait >= 5000));
+  assert.equal(h.writes.length, 0);
+});
+
+test('coalesced followers retain the same visible deferral', async () => {
+  const h = harness({
+    autoAddError: { context: new Response(JSON.stringify({ status: 'import_in_progress', retry_after_seconds: 30 }), { status: 409 }) }
+  });
+  const first = h.context.autoSaveSelectedAlbum();
+  h.context.selectedItem = selection();
+  await Promise.all([first, h.context.autoSaveSelectedAlbum()]);
+  assert.equal(h.invocations.length, 1);
+  assert.equal(h.context.selectedItem.catalogueAutoAddStatus, 'import_in_progress');
+  assert.ok(h.context.selectedItem.catalogueAutoAddRetryAt > Date.now());
+});
+
+test('leaving an album cancels its automatic retry', async () => {
+  let retry;
+  const h = harness({
+    autoAddError: { context: new Response(JSON.stringify({ status: 'temporarily_busy', retry_after_seconds: 5 }), { status: 503 }) },
+    retryTimer(callback) { retry = callback; }
+  });
+  const first = h.context.autoSaveSelectedAlbum();
+  while (!retry) await new Promise(resolve => setImmediate(resolve));
+  h.context.selectedItem = { type: 'artist' };
+  retry();
+  await first;
+  assert.equal(h.invocations.length, 1);
+});
+
+test('legacy member detail retains the saved rating control and track retry during a preview failure', async () => {
+  const h = harness({ albums: [saved()], failResolution: true, stageOne: false });
+  await h.context.renderSelectedItem();
+  const html = h.context.selectedItemDetail.innerHTML;
+  assert.match(html, /Resolved Album/);
+  assert.match(html, /data-legacy-rating="album-rating-10"/);
+  assert.match(html, /data-bom-action="retry-album"/);
+  assert.equal(h.invocations.length, 0);
 });

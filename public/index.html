@@ -658,12 +658,12 @@
   <script src="artist-easter-eggs.js?v=1"></script>
   <script src="bom-email-announcements.js?v=2"></script>
   <script src="bom-feature-management.js?v=1"></script>
-  <script src="app.js?v=202&autocomplete=2&search-autosave=1&listening-ui=6&email-announcements=2&apple-playlists=2&amazon-music=1&soundiiz=2&seasonal-features=2"></script>
+  <script src="app.js?v=202&autocomplete=2&search-autosave=1&listening-ui=6&email-announcements=2&apple-playlists=2&amazon-music=1&soundiiz=2&seasonal-features=2&member-album-import=2"></script>
   <script src="bom-admin-catalogue.js?v=10"></script>
 <script>
   if (new URLSearchParams(window.location.search).get("ui") !== "legacy") {
     var foundationScript = document.createElement("script");
-    foundationScript.src = "bom-foundation.js?v=13&autocomplete=2";
+    foundationScript.src = "bom-foundation.js?v=13&autocomplete=2&album-pages=1";
     foundationScript.addEventListener("load", function () {
       var albumScript = document.createElement("script");
       albumScript.src = "bom-album.js?v=12";
@@ -681,7 +681,7 @@
               ratingsScript.src = "bom-ratings.js?v=4";
               ratingsScript.addEventListener("load", function () {
                 var searchScript = document.createElement("script");
-                searchScript.src = "bom-search.js?v=4";
+                searchScript.src = "bom-search.js?v=4&album-pages=1";
                 searchScript.addEventListener("load", function () {
                   window.BOMPresentationBridge && window.BOMPresentationBridge.refreshDiscover();
                 });

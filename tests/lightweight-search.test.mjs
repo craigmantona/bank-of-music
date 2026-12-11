@@ -43,7 +43,8 @@ test("submitted Search no longer waits for the full catalogue", () => {
   assert.doesNotMatch(searchSource, /ensureFullCatalogue/);
   assert.match(searchSource, /searchLocalCatalogue\(query/);
   assert.match(searchSource, /renderAvailableResults\(localResults\)/);
-  assert.ok(searchSource.indexOf("renderAvailableResults(localResults)") < searchSource.indexOf("await musicBrainzPromise"));
+  assert.ok(searchSource.indexOf("renderAvailableResults(localResults)") < searchSource.indexOf("await invokeMemberCatalogue"));
+  assert.ok(searchSource.indexOf("renderAvailableResults(localResults)") < searchSource.indexOf("await guestMusicBrainzPromise"));
   assert.match(searchSource, /mergeSearchResultGroups\(localResults/);
 });
 

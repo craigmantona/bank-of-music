@@ -603,7 +603,7 @@ async function openSongDetail(song, trigger = null, { force = false } = {}) {
 
 
 
-function showOnlySection(targetId) {
+function showOnlySection(targetId, { preserveSearchFocus = false } = {}) {
 
   if (targetId && targetId !== currentSectionId) {
     previousSectionId = currentSectionId || "searchSection";
@@ -631,7 +631,7 @@ function showOnlySection(targetId) {
   setActiveTopNav(targetId);
   if (targetId === "recommendationsSection" || targetId === "adminSection") void refreshFeatureStates();
 
-  if (targetId === "searchSection") {
+  if (targetId === "searchSection" && !preserveSearchFocus) {
     setTimeout(() => {
       const searchInput = document.getElementById("globalSearchInput");
 
@@ -1431,7 +1431,8 @@ window.BOMPresentationBridge = Object.freeze({
   },
   logout: () => logOut(),
   prepareAuthentication: () => authCaptcha?.initialize(),
-  runSearch: (term) => {
+  runSearch: (term, { restore = false } = {}) => {
+    if (restore && restoreMemberAlbumSearch(term)) return;
     if (globalSearchInput) globalSearchInput.value = String(term || "");
     showOnlySection("searchSection");
     return runGlobalSearch();
@@ -4361,8 +4362,8 @@ async function fetchSelectedAlbumRow(selection) {
   return data?.length === 1 ? data[0] : null;
 }
 
-async function loadAlbumDetailData(selection) {
-  if (fullCatalogueReady || selection?.type !== "album") return null;
+async function loadAlbumDetailData(selection, { force = false } = {}) {
+  if ((!force && fullCatalogueReady) || selection?.type !== "album") return null;
   const sessionSnapshot = capturePrivateSession();
   const key = String(selection.savedAlbumId || selection.albumId || selection.album_id || selection.id || selection.externalId || `${selection.title || ""}\n${selection.artist || ""}`);
   if (albumDetailLoadPromises.has(key)) return albumDetailLoadPromises.get(key);
@@ -6277,6 +6278,84 @@ function searchCatalogueSuggestions(query, options = {}) {
   });
 }
 
+function mapMusicBrainzSearchAlbums(albumData, query) {
+  const groups = new Map();
+  const editionScore = album => (album.status === "Official" ? 5 : 0)
+    + (album.coverUrl ? 3 : 0)
+    + (album.country === "GB" || album.country === "US" ? 2 : 0)
+    - (album.releaseDate ? Number(album.releaseDate.slice(0, 4)) : 3000);
+  for (const release of albumData.releases || []) {
+    const group = release["release-group"];
+    if (!group?.id || group["primary-type"] !== "Album" ||
+        group["secondary-types"]?.some(type => ["Live", "Compilation", "Soundtrack"].includes(type))) continue;
+    const album = {
+      type: "album",
+      title: release.title || "Untitled",
+      artist: release["artist-credit"]?.map(credit => credit.name).join(", ") || "Unknown artist",
+      externalId: release.id || "",
+      releaseGroupId: group.id,
+      releaseDate: release.date || "",
+      coverUrl: release.id ? `https://coverartarchive.org/release/${release.id}/front-250` : "",
+      primaryType: group["primary-type"],
+      secondaryTypes: group["secondary-types"] || [],
+      status: release.status || "",
+      country: release.country || ""
+    };
+    const previous = groups.get(group.id);
+    if (!previous || editionScore(album) > editionScore(previous)) groups.set(group.id, album);
+  }
+  return sortBySearchScore([...groups.values()], query);
+}
+
+async function memberSearchCatalogueMatches(albums) {
+  if (!albums.length) return allAlbums;
+  const select = "id,title,artist,is_deleted,external_source,external_id,musicbrainz_release_id,musicbrainz_release_group_id,release_date,original_release_date,cover_art_url,custom_cover";
+  const reads = await Promise.allSettled([
+    fetchRowsInChunks("albums", "musicbrainz_release_group_id", albums.map(album => album.releaseGroupId), select),
+    fetchRowsInChunks("albums", "musicbrainz_release_id", albums.map(album => album.externalId), select)
+  ]);
+  return [...allAlbums, ...reads.flatMap(read => read.status === "fulfilled" ? read.value : [])];
+}
+
+function mergeMemberSearchAlbums(previous, remote, catalogue) {
+  const visibleCatalogue = catalogue.filter(album => !album.is_deleted);
+  const byId = new Map(visibleCatalogue.map(album => [Number(album.id), album]));
+  const byGroup = new Map(visibleCatalogue.filter(album => album.musicbrainz_release_group_id)
+    .map(album => [album.musicbrainz_release_group_id, album]));
+  const byRelease = new Map(visibleCatalogue.flatMap(album => {
+    const id = album.musicbrainz_release_id || (album.external_source === "musicbrainz" ? album.external_id : "");
+    return id ? [[id, album]] : [];
+  }));
+  const preferCatalogue = item => {
+    const saved = byId.get(Number(item.savedAlbumId)) || byGroup.get(item.releaseGroupId) || byRelease.get(item.externalId);
+    if (!saved) return item;
+    return {
+      ...item,
+      isLocal: true,
+      title: saved.title,
+      artist: saved.artist,
+      savedAlbumId: Number(saved.id),
+      albumId: Number(saved.id),
+      releaseGroupId: saved.musicbrainz_release_group_id || item.releaseGroupId,
+      externalId: saved.musicbrainz_release_id || (saved.external_source === "musicbrainz" && saved.external_id) || item.externalId,
+      coverUrl: getAlbumArtworkUrl(saved) || item.coverUrl,
+      releaseDate: saved.original_release_date || saved.release_date || item.releaseDate
+    };
+  };
+  const albums = [];
+  const incoming = remote.map(preferCatalogue).sort((a, b) => Number(!!b.isLocal) - Number(!!a.isLocal));
+  for (const album of [...previous.map(preferCatalogue), ...incoming]) {
+    const index = albums.findIndex(item =>
+      (item.releaseGroupId && item.releaseGroupId === album.releaseGroupId) ||
+      (item.savedAlbumId && item.savedAlbumId === album.savedAlbumId) ||
+      (item.externalId && item.externalId === album.externalId));
+    if (index === -1) albums.push(album);
+    else if (!albums[index].isLocal && album.isLocal) albums[index] = album;
+    else if (!albums[index].releaseGroupId) albums[index] = { ...album, ...albums[index], releaseGroupId: album.releaseGroupId };
+  }
+  return albums;
+}
+
 function mergeSearchResultGroups(local, remote) {
   const mergeGroup = (localItems, remoteItems, type) => {
     const result = [...localItems];
@@ -6346,6 +6425,93 @@ function getPredictiveCatalogue() {
 let searchDebounceTimer = null;
 let globalSearchGeneration = 0;
 let globalSearchAbortController = null;
+let memberAlbumSearch = null;
+const ALBUM_REVEAL_BATCH = 10;
+
+function isCurrentMemberAlbumSearch(state) {
+  return Boolean(state && state === memberAlbumSearch && state.generation === globalSearchGeneration &&
+    isPrivateSessionCurrent(state.session));
+}
+
+function updateMemberAlbumResults(state, { focusIndex } = {}) {
+  if (!isCurrentMemberAlbumSearch(state)) return;
+  const target = globalSearchResults.querySelector("[data-member-album-results]");
+  if (!target) return;
+  const results = JSON.parse(globalSearchResults.dataset.results || "{}");
+  const albums = state.albums.slice(0, state.visible);
+  const page = {
+    hasMore: state.visible < state.albums.length || state.nextOffset !== null,
+    loading: Boolean(state.pageController),
+    message: state.message || ""
+  };
+  const filter = globalSearchResults.querySelector(".active-search-tab")?.dataset.searchFilter || "all";
+  const model = isStageOnePresentation() && window.BOMSearchUI
+    ? buildStageOneSearchModel(state.query, { artists: [], albums, songs: [] }).albums
+    : albums;
+  globalSearchResults.dataset.results = JSON.stringify({ ...results, albums: model });
+  target.innerHTML = state.renderAlbums(model, page);
+  target.classList.toggle("hidden", filter !== "all" && filter !== "albums");
+  if (focusIndex !== undefined && currentSectionId === "searchSection") {
+    (target.querySelector(`.select-result-btn[data-index="${focusIndex}"]`) ||
+      target.querySelector("[data-load-more-albums]:not(:disabled)") ||
+      target.querySelector(`.select-result-btn[data-index="${state.visible - 1}"]`))?.focus({ preventScroll: true });
+  }
+}
+
+async function loadMoreMemberAlbums(state = memberAlbumSearch) {
+  if (!isCurrentMemberAlbumSearch(state) || state.pageController) return;
+  const focusIndex = state.visible;
+  if (state.visible < state.albums.length) {
+    state.visible = Math.min(state.visible + ALBUM_REVEAL_BATCH, state.albums.length);
+    state.message = "";
+    updateMemberAlbumResults(state, { focusIndex });
+    return;
+  }
+  if (state.nextOffset === null) return;
+  const controller = new AbortController();
+  state.pageController = controller;
+  state.message = "";
+  updateMemberAlbumResults(state);
+  try {
+    const result = await invokeMemberCatalogue({ action: "search_album_page", query: state.query, offset: state.nextOffset }, {
+      signal: controller.signal, maxRetries: 1, isWanted: () => isCurrentMemberAlbumSearch(state)
+    });
+    if (!isCurrentMemberAlbumSearch(state)) return;
+    if (!result.ok) throw new Error("Album page temporarily unavailable");
+    const incoming = mapMusicBrainzSearchAlbums(result.results || {}, state.query);
+    const catalogue = await memberSearchCatalogueMatches(incoming);
+    if (!isCurrentMemberAlbumSearch(state)) return;
+    const oldCount = state.albums.length;
+    state.albums = mergeMemberSearchAlbums(state.albums, incoming, catalogue);
+    state.nextOffset = Number.isSafeInteger(result.next_album_offset) && result.next_album_offset > state.nextOffset
+      ? result.next_album_offset : null;
+    state.visible = Math.min(state.visible + ALBUM_REVEAL_BATCH, state.albums.length);
+    if (state.albums.length === oldCount && state.nextOffset !== null) {
+      state.message = "This page had no new eligible albums. Load more to check the next page.";
+    }
+  } catch {
+    state.message = "More albums are temporarily unavailable. Try again.";
+  } finally {
+    state.pageController = null;
+    updateMemberAlbumResults(state, { focusIndex });
+  }
+}
+
+function restoreMemberAlbumSearch(term) {
+  const state = memberAlbumSearch;
+  if (!isCurrentMemberAlbumSearch(state) || state.query !== term ||
+      !globalSearchResults.querySelector("[data-member-album-results]")) return false;
+  selectedItem = null;
+  if (globalSearchInput) globalSearchInput.value = state.query;
+  showOnlySection("searchSection", { preserveSearchFocus: true });
+  window.requestAnimationFrame(() => {
+    if (!isCurrentMemberAlbumSearch(state) || currentSectionId !== "searchSection") return;
+    window.scrollTo({ top: state.scrollY || 0, behavior: "instant" });
+    globalSearchResults.querySelector(`.select-result-btn[data-group="albums"][data-index="${state.openedIndex}"]`)
+      ?.focus({ preventScroll: true });
+  });
+  return true;
+}
 const MUSICBRAINZ_REQUEST_TIMEOUT_MS = 8000;
 
 async function fetchMusicBrainz(url, { signal, timeoutMs = MUSICBRAINZ_REQUEST_TIMEOUT_MS } = {}) {
@@ -6369,6 +6535,8 @@ async function runGlobalSearch(forceOpenBest = false) {
   const query = globalSearchInput?.value.trim();
 
   const searchGeneration = ++globalSearchGeneration;
+  memberAlbumSearch?.pageController?.abort();
+  memberAlbumSearch = null;
   globalSearchAbortController?.abort();
   globalSearchAbortController = null;
 
@@ -6394,7 +6562,9 @@ async function runGlobalSearch(forceOpenBest = false) {
     renderLoadingSkeleton(globalSearchResults, "list");
   }
 
-  const musicBrainzPromise = Promise.all([
+  const memberSearch = Boolean(currentUser);
+  const searchSession = capturePrivateSession();
+  const guestMusicBrainzPromise = memberSearch ? null : Promise.all([
     fetchMusicBrainz(`https://musicbrainz.org/ws/2/artist/?query=${encodeURIComponent(query)}&fmt=json&limit=15`, { signal: searchController.signal }),
     fetchMusicBrainz(`https://musicbrainz.org/ws/2/release/?query=${encodeURIComponent(query)}&fmt=json&limit=60`, { signal: searchController.signal }),
     fetchMusicBrainz(`https://musicbrainz.org/ws/2/recording/?query=${encodeURIComponent(query)}&fmt=json&limit=25`, { signal: searchController.signal })
@@ -6570,9 +6740,29 @@ ${item.versionCount > 1 ? `<div class="result-meta">+ ${item.versionCount - 1} o
 
   }
 
-  function renderAvailableResults(groupedResults) {
+  function renderLegacyMemberAlbums(albums, { hasMore, loading, message }) {
+    return `${albums.length ? `<div class="section-divider" data-group="albums">Albums</div>` : ""}
+      ${albums.map((album, index) => renderResultItem(album, "albums", index)).join("")}
+      ${hasMore ? `<div class="show-more-row"><span class="small" role="status">${escapeHtml(message || "")}</span>
+        <button class="secondary-btn" type="button" data-load-more-albums${loading ? " disabled" : ""}>${loading ? "Loading albums…" : "Load more albums"}</button></div>` : ""}`;
+  }
+
+  function renderAvailableResults(groupedResults, albumPage = null) {
+    if (albumPage) {
+      memberAlbumSearch = {
+        session: capturePrivateSession(), generation: searchGeneration, query,
+        albums: groupedResults.albums, visible: Math.min(5, groupedResults.albums.length),
+        nextOffset: albumPage.nextOffset, message: "",
+        renderAlbums: isStageOnePresentation() && window.BOMSearchUI
+          ? window.BOMSearchUI.renderAlbumSection : renderLegacyMemberAlbums
+      };
+      groupedResults = { ...groupedResults, albums: groupedResults.albums.slice(0, 5) };
+    }
+    const albumPaging = albumPage ? {
+      hasMore: memberAlbumSearch.visible < memberAlbumSearch.albums.length || albumPage.nextOffset !== null
+    } : null;
     if (isStageOnePresentation() && window.BOMSearchUI) {
-      const searchModel = buildStageOneSearchModel(query, groupedResults);
+      const searchModel = { ...buildStageOneSearchModel(query, groupedResults), albumPaging };
       globalSearchResults.dataset.results = JSON.stringify({
         artists: searchModel.artists,
         albums: searchModel.albums,
@@ -6590,7 +6780,8 @@ ${item.versionCount > 1 ? `<div class="result-meta">+ ${item.versionCount - 1} o
         <button class="search-tab" data-search-filter="songs">Tracks</button>
       </div>
       ${renderExpandableSection("Artists", "artists", groupedResults.artists, 5)}
-      ${renderExpandableSection("Albums", "albums", groupedResults.albums, 5)}
+      ${albumPage ? `<div data-member-album-results>${renderLegacyMemberAlbums(groupedResults.albums, albumPaging)}</div>`
+        : renderExpandableSection("Albums", "albums", groupedResults.albums, 5)}
       ${renderExpandableSection("Songs", "songs", groupedResults.songs, 8)}
     `;
   }
@@ -6612,23 +6803,26 @@ ${item.versionCount > 1 ? `<div class="result-meta">+ ${item.versionCount - 1} o
 
   try {
 
-    const musicBrainzResult = await musicBrainzPromise;
-    if (musicBrainzResult.error) throw musicBrainzResult.error;
-    const [artistRes, albumRes, songRes] = musicBrainzResult.responses;
+    let artistData, albumData, songData, partialSearch, albumOffset = null;
+    if (memberSearch) {
+      if (searchController.signal.aborted || searchGeneration !== globalSearchGeneration) return;
+      const remote = await invokeMemberCatalogue({ action: "search_metadata", query }, {
+        signal: searchController.signal, maxRetries: 1
+      });
+      if (!remote.ok) throw new Error("MusicBrainz search temporarily unavailable");
+      artistData = remote.results.artist || {};
+      albumData = remote.results.release || {};
+      songData = remote.results.recording || {};
+      partialSearch = remote.unavailable?.length > 0;
+      albumOffset = remote.unavailable?.includes("release") ? 0 : remote.next_album_offset ?? null;
+    } else {
+      const musicBrainzResult = await guestMusicBrainzPromise;
+      if (musicBrainzResult.error) throw musicBrainzResult.error;
+      const [artistRes, albumRes, songRes] = musicBrainzResult.responses;
+      [artistData, albumData, songData] = await Promise.all([artistRes.json(), albumRes.json(), songRes.json()]);
+    }
 
     if (searchGeneration !== globalSearchGeneration) return;
-
-
-
-    const artistData = await artistRes.json();
-
-    const albumData = await albumRes.json();
-
-    const songData = await songRes.json();
-
-    if (searchGeneration !== globalSearchGeneration) return;
-
-
 
     const artists = sortBySearchScore(
   (artistData.artists || []).map((artist) => ({
@@ -6665,107 +6859,8 @@ ${item.versionCount > 1 ? `<div class="result-meta">+ ${item.versionCount - 1} o
 
 
 
-    const rawAlbums = (albumData.releases || []).map((release) => ({
-
-      type: "album",
-
-      title: release.title || "Untitled",
-
-      artist: release["artist-credit"]?.map(a => a.name).join(", ") || "Unknown artist",
-
-      externalId: release.id || "",
-
-      releaseGroupId: release["release-group"]?.id || "",
-
-      releaseDate: release.date || "",
-
-      coverUrl: release.id
-
-        ? `https://coverartarchive.org/release/${release.id}/front-250`
-
-        : "",
-
-      primaryType: release["release-group"]?.["primary-type"] || "",
-
-      secondaryTypes: release["release-group"]?.["secondary-types"] || [],
-
-      status: release.status || "",
-
-      country: release.country || ""
-
-    }));
-
-
-
-    const grouped = {};
-
-
-
-    rawAlbums.forEach((album) => {
-
-      if (
-
-        album.primaryType !== "Album" ||
-
-        album.secondaryTypes.includes("Live") ||
-
-        album.secondaryTypes.includes("Compilation") ||
-
-        album.secondaryTypes.includes("Soundtrack")
-
-      ) return;
-
-
-
-      const groupId = album.releaseGroupId;
-
-      if (!groupId) return;
-
-
-
-      if (!grouped[groupId]) grouped[groupId] = [];
-
-      grouped[groupId].push(album);
-
-    });
-
-
-
-    const albums = sortBySearchScore(
-
-      Object.values(grouped).map(group => {
-
-        return group.sort((a, b) => {
- 
-          const score = (album) => {
-
-            const year = album.releaseDate ? Number(album.releaseDate.slice(0, 4)) : 3000;
-
-            return (
-
-              (album.status === "Official" ? 5 : 0) +
-
-              (album.coverUrl ? 3 : 0) +
-
-              (album.country === "GB" || album.country === "US" ? 2 : 0) -
-
-              year
-
-            );
-
-          };
-
-          return score(b) - score(a);
-
-        })[0];
-
-      }),
-
-      query
-
-    ).slice(0, 30);
-
-
+    const releaseMatches = mapMusicBrainzSearchAlbums(albumData, query);
+    const albums = memberSearch ? releaseMatches : releaseMatches.slice(0, 30);
 
     const queryWords = cleanSearchText(query).split(" ").filter(Boolean);
 
@@ -6913,7 +7008,12 @@ const songs = sortBySearchScore(
 
 
 
-    const groupedResults = mergeSearchResultGroups(localResults, { artists, albums, songs });
+    const groupedResults = mergeSearchResultGroups(localResults, { artists, albums: memberSearch ? [] : albums, songs });
+    if (memberSearch) {
+      const catalogue = await memberSearchCatalogueMatches(albums);
+      if (searchGeneration !== globalSearchGeneration || !isPrivateSessionCurrent(searchSession)) return;
+      groupedResults.albums = mergeMemberSearchAlbums(localResults.albums, albums, catalogue);
+    }
 
     globalSearchResults.dataset.results = JSON.stringify(groupedResults);
 
@@ -6921,7 +7021,7 @@ const songs = sortBySearchScore(
 
     const bestArtist = artists[0];
 
-    const bestAlbum = albums[0];
+    const bestAlbum = memberSearch ? groupedResults.albums[0] : albums[0];
 
     const bestSong = songs[0];
 
@@ -6964,9 +7064,10 @@ const songs = sortBySearchScore(
 
 
 
-    if (!artists.length && !albums.length && !songs.length) {
+    if (!(memberSearch ? albumOffset !== null || groupedResults.artists.length || groupedResults.albums.length || groupedResults.songs.length :
+      artists.length || albums.length || songs.length)) {
 
-      setMessage(globalSearchMessage, "No results found.");
+      setMessage(globalSearchMessage, partialSearch ? "Some MusicBrainz results are temporarily unavailable. Search again to retry." : "No results found.");
       globalSearchResults.innerHTML = isStageOnePresentation() && window.BOMSearchUI
         ? window.BOMSearchUI.renderEmpty(query)
         : "";
@@ -6975,7 +7076,7 @@ const songs = sortBySearchScore(
 
     }
 
-    renderAvailableResults(groupedResults);
+    renderAvailableResults(groupedResults, memberSearch ? { nextOffset: albumOffset } : null);
 
 
 
@@ -6983,7 +7084,8 @@ const songs = sortBySearchScore(
 
       globalSearchMessage,
 
-      best && best.score >= 95
+      partialSearch ? "Some MusicBrainz results are temporarily unavailable. Search again to retry." :
+      memberSearch ? "" : best && best.score >= 95
 
         ? "Best match ready. Tap a green heading or Show more to reveal more options."
 
@@ -6998,9 +7100,10 @@ const songs = sortBySearchScore(
     console.error("MusicBrainz search failed", err);
 
     if (localResults.artists.length || localResults.albums.length || localResults.songs.length) {
+      if (memberSearch && isPrivateSessionCurrent(searchSession)) renderAvailableResults(localResults, { nextOffset: 0 });
       setMessage(globalSearchMessage, "Showing Bank of Music results. External results are temporarily unavailable.");
     } else {
-      setMessage(globalSearchMessage, "Search failed.");
+      setMessage(globalSearchMessage, memberSearch ? "MusicBrainz search is temporarily unavailable. Search again to retry." : "Search failed.");
       if (isStageOnePresentation() && window.BOMSearchUI) {
         globalSearchResults.innerHTML = window.BOMSearchUI.renderError(query);
       }
@@ -7259,24 +7362,14 @@ async function fetchCanonicalReleaseForReleaseGroup(releaseGroupId) {
 
   if (!releaseGroupId) return "";
 
-  const cacheKey = String(releaseGroupId).toLowerCase();
+  const forMember = Boolean(currentUser);
+  const cacheKey = `${forMember}:${String(releaseGroupId).toLowerCase()}`;
   if (canonicalReleaseByGroupCache.has(cacheKey)) return canonicalReleaseByGroupCache.get(cacheKey);
 
   const request = (async () => {
   try {
 
-    const url = `https://musicbrainz.org/ws/2/release-group/${encodeURIComponent(releaseGroupId)}?inc=releases&fmt=json`;
-
-    let response = await fetchMusicBrainz(url);
-
-    if (response.status === 429 || response.status === 503) {
-      await new Promise((resolve) => window.setTimeout(resolve, 1100));
-      response = await fetchMusicBrainz(url);
-    }
-
-    if (!response.ok) return "";
-
-    const data = await response.json();
+    const data = await loadCanonicalReleaseMetadata(releaseGroupId);
 
     const releases = data.releases || [];
 
@@ -7306,22 +7399,40 @@ async function fetchCanonicalReleaseForReleaseGroup(releaseGroupId) {
 
     return scored[0]?.release?.id || "";
 
-  } catch {
-
+  } catch (error) {
+    if (forMember) throw error;
     return "";
-
   }
-
   })();
 
   canonicalReleaseByGroupCache.set(cacheKey, request);
-  const releaseId = await request;
-  if (!releaseId) canonicalReleaseByGroupCache.delete(cacheKey);
-  return releaseId;
-
+  try {
+    const releaseId = await request;
+    if (releaseId) return releaseId;
+    canonicalReleaseByGroupCache.delete(cacheKey);
+    return "";
+  } catch (error) {
+    canonicalReleaseByGroupCache.delete(cacheKey);
+    throw error;
+  }
 }
 
+async function loadCanonicalReleaseMetadata(releaseGroupId) {
+  if (currentUser) {
+    const result = await invokeMemberCatalogue({ action: "release_group_metadata", id: releaseGroupId }, { maxRetries: 1 });
+    if (result.status === "needs_correction") return {};
+    if (!result.ok) throw new Error("MusicBrainz release group temporarily unavailable");
+    return result.metadata;
+  }
 
+  const url = `https://musicbrainz.org/ws/2/release-group/${encodeURIComponent(releaseGroupId)}?inc=releases&fmt=json`;
+  let response = await fetchMusicBrainz(url);
+  if (response.status === 429 || response.status === 503) {
+    await new Promise(resolve => window.setTimeout(resolve, 1100));
+    response = await fetchMusicBrainz(url);
+  }
+  return response.ok ? response.json() : {};
+}
 
 async function resolveArtistIdFreshFromMusicBrainz(
   artistName,
@@ -8251,20 +8362,7 @@ async function fetchAlbumDetail(externalId) {
   if (albumTrackDetailPromises.has(externalId)) return albumTrackDetailPromises.get(externalId);
 
   const request = (async () => {
-    const url =
-      `https://musicbrainz.org/ws/2/release/${encodeURIComponent(externalId)}` +
-      `?inc=recordings+artist-credits+release-groups&fmt=json`;
-
-    let response = await fetchMusicBrainz(url);
-    if (response.status === 429 || response.status === 503) {
-      await new Promise((resolve) => window.setTimeout(resolve, 1100));
-      response = await fetchMusicBrainz(url);
-    }
-
-    if (!response.ok) throw new Error(`Album detail request failed: ${response.status}`);
-
-    const detail = await response.json();
-
+    const detail = await loadRemoteAlbumMetadata(externalId);
     albumTrackCache[externalId] = detail;
     storeAlbumDetail(externalId, detail);
     return detail;
@@ -8277,6 +8375,27 @@ async function fetchAlbumDetail(externalId) {
   } finally {
     if (albumTrackDetailPromises.get(externalId) === request) albumTrackDetailPromises.delete(externalId);
   }
+}
+
+async function loadRemoteAlbumMetadata(externalId) {
+  if (currentUser) {
+    const result = await invokeMemberCatalogue({ action: "release_metadata", id: externalId }, { maxRetries: 1 });
+    if (!result.ok) throw new Error("MusicBrainz tracks temporarily unavailable");
+    return result.metadata;
+  }
+  const url =
+    `https://musicbrainz.org/ws/2/release/${encodeURIComponent(externalId)}` +
+    `?inc=recordings+artist-credits+release-groups&fmt=json`;
+
+  let response = await fetchMusicBrainz(url);
+  if (response.status === 429 || response.status === 503) {
+    await new Promise((resolve) => window.setTimeout(resolve, 1100));
+    response = await fetchMusicBrainz(url);
+  }
+
+  if (!response.ok) throw new Error(`Album detail request failed: ${response.status}`);
+
+  return response.json();
 }
 
 async function fetchReleaseGroupCover(releaseGroupId) {
@@ -9189,26 +9308,14 @@ function renderRemoteAlbumCatalogueStatus(item = selectedItem) {
       : ' <button type="button" class="secondary-btn" data-bom-action="retry-album-import">Retry import</button>';
     return `<span class="small">${escapeHtml(message)}</span>${retry}`;
   }
-  if (item?.catalogueAutoAddStatus === "rate_limited") {
-    const retryAfter = Math.max(1, Number(item?.catalogueAutoAddRetryAfter || 60));
-    const minutes = Math.max(1, Math.ceil(retryAfter / 60));
-    const reason = String(item?.catalogueAutoAddReason || "");
-    const message = reason === "success_budget"
-      ? "You have added a lot of new music today. Existing albums and ratings are still unlimited."
-      : reason === "global_success_budget"
-        ? "Today's shared new-album capacity has been reached. Existing albums and ratings are still available."
-        : reason === "failure_budget"
-          ? "MusicBrainz has failed repeatedly, so imports are paused briefly to prevent a retry storm."
-          : reason === "invalid_budget"
-            ? "Several releases returned invalid catalogue data, so new attempts are paused briefly."
-            : "Too many new album imports were started in a short period.";
-    return `<span class="small">${escapeHtml(message)} Try again in about ${minutes} minute${minutes === 1 ? "" : "s"}.</span> <button type="button" class="secondary-btn" data-bom-action="retry-album-import">Retry import</button>`;
-  }
-  if (item?.catalogueAutoAddStatus === "import_in_progress") {
-    return '<span class="small">This release is already being added. Try again in a few seconds.</span> <button type="button" class="secondary-btn" data-bom-action="retry-album-import">Check again</button>';
-  }
-  if (item?.catalogueAutoAddStatus === "temporarily_busy") {
-    return '<span class="small">Album importing is busy right now. Your ratings and catalogue are safe.</span> <button type="button" class="secondary-btn" data-bom-action="retry-album-import">Try again</button>';
+  if (isCatalogueDeferral(item?.catalogueAutoAddStatus)) {
+    const message = item.catalogueAutoAddStatus === "import_in_progress"
+      ? "This release is already being added."
+      : "Album importing is temporarily busy.";
+    const wait = Math.ceil((Number(item.catalogueAutoAddRetryAt || 0) - Date.now()) / 1000);
+    const retryNote = wait > 60 ? ` Try again in about ${Math.ceil(wait / 60)} minutes.` :
+      wait > 0 ? ` Try again in ${wait} seconds.` : "";
+    return `<span class="small" role="status">${message}${retryNote}</span> <button type="button" class="secondary-btn" data-bom-action="retry-album-import">Retry import</button>`;
   }
   return '<span class="small">Preparing ratings…</span>';
 }
@@ -12541,8 +12648,9 @@ const yourRating = song.id ? getYourSongRating(song.id) : null;
 
     try {
 
-      const immediatelySavedAlbum =
-        (albumSelection.savedAlbumId
+      const immediatelySavedAlbum = currentUser
+        ? allAlbums.find(album => !album.is_deleted && albumIdentityMatches(album, albumSelection))
+        : (albumSelection.savedAlbumId
           ? allAlbums.find(
               (album) =>
                 Number(album.id) ===
@@ -12589,7 +12697,15 @@ const yourRating = song.id ? getYourSongRating(song.id) : null;
         Build a local MusicBrainz-shaped detail object and render
         from that instead of waiting for another network request.
       */
-      if (immediatelySavedAlbum && immediatelySavedTracks.length) {
+      const savedReleaseId = immediatelySavedAlbum?.musicbrainz_release_id ||
+        (immediatelySavedAlbum?.external_source === "musicbrainz" ? immediatelySavedAlbum.external_id : "");
+      if (currentUser && immediatelySavedAlbum) {
+        albumSelection.savedAlbumId = immediatelySavedAlbum.id;
+        albumSelection.externalId = savedReleaseId || albumSelection.externalId;
+        albumSelection.releaseGroupId = immediatelySavedAlbum.musicbrainz_release_group_id || albumSelection.releaseGroupId;
+      }
+      if (immediatelySavedAlbum && (immediatelySavedTracks.length ||
+          (currentUser && !albumSelection.externalId && !albumSelection.releaseGroupId))) {
         const localDetail = {
           id:
             immediatelySavedAlbum.external_id ||
@@ -12819,11 +12935,18 @@ if (
   albumSelection.artist = "The Beatles";
   albumSelection.externalId = "46264b17-694c-468a-8233-6b79bbb1b8b5";
 }
-  const searchUrl =
-    `https://musicbrainz.org/ws/2/release/?query=release:${encodeURIComponent(albumSelection.title)}%20AND%20artist:${encodeURIComponent(albumSelection.artist === "Beatles" ? "The Beatles" : albumSelection.artist)}&fmt=json&limit=5`;
+  const artist = albumSelection.artist === "Beatles" ? "The Beatles" : albumSelection.artist;
+  const term = `release:${albumSelection.title} AND artist:${artist}`;
 
-  const res = await fetch(searchUrl);
-  const data = await res.json();
+  let data;
+  if (currentUser) {
+    const result = await invokeMemberCatalogue({ action: "search_metadata", query: term, albums_only: true }, { maxRetries: 1 });
+    if (!result.ok) throw new Error("MusicBrainz album search temporarily unavailable");
+    data = result.results.release;
+  } else {
+    const res = await fetch(`https://musicbrainz.org/ws/2/release/?query=${encodeURIComponent(term)}&fmt=json&limit=5`);
+    data = await res.json();
+  }
 
   const bestMatch = (data.releases || []).find((r) =>
     normaliseCompare(r.title) === normaliseCompare(albumSelection.title)
@@ -12841,11 +12964,32 @@ if (!albumSelection.externalId) {
   selectedItemDetail.innerHTML = `
     <h3>${escapeHtml(albumSelection.title)}</h3>
     <p class="small">${escapeHtml(albumSelection.artist)}</p>
-    <p class="small">Track list unavailable, but you can still rate this album.</p>
+    ${currentUser
+      ? '<p class="small">The release could not be identified. Try loading the album again.</p><button type="button" class="secondary-btn" data-bom-action="retry-album">Retry</button>'
+      : '<p class="small">Track list unavailable, but you can still rate this album.</p>'}
   `;
 
   return;
 }
+
+      if (currentUser && !immediatelySavedAlbum && albumSelection.catalogueAutoAddStarted !== sessionSnapshot.generation) {
+        albumSelection.catalogueAutoAddStarted = sessionSnapshot.generation;
+        albumSelection.catalogueAutoAddStatus = "pending";
+        void autoSaveSelectedAlbum().then((createdAlbum) => {
+          if (selectedItem !== albumSelection || !isPrivateSessionCurrent(sessionSnapshot)) return;
+          if (!createdAlbum && albumSelection.catalogueAutoAddStatus === "pending") {
+            albumSelection.catalogueAutoAddStatus = "failed";
+          }
+          window.setTimeout(() => { void renderSelectedItem(); }, 0);
+        }).catch((error) => {
+          console.warn("Album auto-add during render skipped", error?.message || error);
+          if (selectedItem !== albumSelection || !isPrivateSessionCurrent(sessionSnapshot)) return;
+          albumSelection.catalogueAutoAddStatus = "failed";
+          albumSelection.catalogueAutoAddReason = "catalogue_request_failed";
+          albumSelection.catalogueAutoAddRetryable = true;
+          window.setTimeout(() => { void renderSelectedItem(); }, 0);
+        });
+      }
 
       const albumLookupId = albumSelection.externalId || albumSelection.releaseGroupId || "";
 
@@ -12887,6 +13031,7 @@ if (albumLookupId) {
 }
 
       if (!isCurrentAlbumRender()) return;
+      if (!immediatelySavedAlbum && albumSelection.catalogueAutoAddStatus === "ready") return;
       const releaseGroupId = detail?.["release-group"]?.id || "";
 
       let releaseGroupCover = "";
@@ -12902,7 +13047,7 @@ if (releaseGroupId) {
 
 
 
-      if (!isCurrentAlbumRender()) return;
+      if (!isCurrentAlbumRender() || (!immediatelySavedAlbum && albumSelection.catalogueAutoAddStatus === "ready")) return;
       let savedAlbum =
 
         getSavedAlbumByExternalId(albumSelection.externalId) ||
@@ -12915,25 +13060,7 @@ if (releaseGroupId) {
 
 
 
-      if (!savedAlbum && currentUser && typeof autoSaveSelectedAlbum === "function" &&
-          !albumSelection.catalogueAutoAddStarted) {
-        albumSelection.catalogueAutoAddStarted = true;
-        albumSelection.catalogueAutoAddStatus = "pending";
-        void autoSaveSelectedAlbum().then((createdAlbum) => {
-          if (selectedItem !== albumSelection) return;
-          if (!createdAlbum && albumSelection.catalogueAutoAddStatus === "pending") {
-            albumSelection.catalogueAutoAddStatus = "failed";
-          }
-          window.setTimeout(() => { void renderSelectedItem(); }, 0);
-        }).catch((error) => {
-          console.warn("Album auto-add during render skipped", error?.message || error);
-          if (selectedItem !== albumSelection) return;
-          albumSelection.catalogueAutoAddStatus = "failed";
-          albumSelection.catalogueAutoAddReason = "catalogue_request_failed";
-          albumSelection.catalogueAutoAddRetryable = true;
-          window.setTimeout(() => { void renderSelectedItem(); }, 0);
-        });
-      }
+
 
 
 
@@ -13146,7 +13273,7 @@ ${albumId
 	  
 
     } catch (err) {
-      if (selectedItem !== albumSelection) return;
+      if (!isCurrentAlbumRender()) return;
 
       console.warn("Album detail unavailable", err?.message || err);
 
@@ -13170,7 +13297,23 @@ ${albumId
           releaseDate: albumSelection.releaseDate || "",
           releaseDateSource: "external"
         }), { isCurrent: isCurrentAlbumRender });
+        if (!isCurrentAlbumRender()) return;
         selectedItemDetail.insertAdjacentHTML("afterbegin", `<div class="bom-v1-album-error">${window.BOMUI.SectionState({ title: "Track list temporarily unavailable", message: "The album identity is preserved. Try loading its MusicBrainz tracks again.", actionLabel: "Retry", action: "retry-album" })}</div>`);
+        return;
+      }
+
+      if (currentUser) {
+        const albumId = Number(albumSelection.savedAlbumId || albumSelection.albumId);
+        selectedItemDetail.innerHTML = `
+          <div class="empty-state">
+            <h3>${escapeHtml(albumSelection.title || "Album")}</h3>
+            <p class="small">${escapeHtml(albumSelection.artist || "")}</p>
+            <p class="small">The track list is temporarily unavailable.</p>
+            ${albumId > 0
+              ? renderStarSelector(`album-rating-${albumId}`, getYourAlbumRating(albumId))
+              : renderRemoteAlbumCatalogueStatus(albumSelection)}
+            <button type="button" class="secondary-btn" data-bom-action="retry-album">Retry tracks</button>
+          </div>`;
         return;
       }
 
@@ -13476,119 +13619,46 @@ async function readFunctionErrorPayload(error) {
   }
 }
 
+function isCatalogueDeferral(status) {
+  return ["rate_limited", "import_in_progress", "temporarily_busy"].includes(status);
+}
+
+async function invokeMemberCatalogue(body, { signal, maxRetries = 0, isWanted = () => true } = {}) {
+  const session = capturePrivateSession();
+  const wanted = () => !signal?.aborted && isPrivateSessionCurrent(session) && isWanted();
+  for (let attempt = 0; ; attempt += 1) {
+    const { data, error } = await supabaseClient.functions.invoke("remote-album-catalogue", { body, signal });
+    let result = error ? await readFunctionErrorPayload(error) : data;
+    // Gateway 429/503 responses can precede the function's own error handler.
+    const httpStatus = error?.context?.status;
+    if (error && !result?.status && [429, 502, 503, 504].includes(httpStatus)) {
+      const header = error.context.headers?.get("Retry-After") || "";
+      const delay = /^\d+$/.test(header) ? Number(header) : (Date.parse(header) - Date.now()) / 1000;
+      result = { status: "temporarily_busy", retry_after_seconds: Number.isFinite(delay) ? Math.max(1, delay) : 3 };
+    }
+    if (!isCatalogueDeferral(result?.status)) return result || { status: "failed", retryable: true };
+
+    const seconds = Math.max(1, Number(result.retry_after_seconds) || 3);
+    const wait = Math.ceil(seconds * 1000) + 100 + Math.floor(Math.random() * 250);
+    const deferred = { ...result, retryAt: Date.now() + wait };
+    if (!wanted() || attempt >= maxRetries || seconds > 10) return deferred;
+    await new Promise(resolve => window.setTimeout(resolve, wait));
+    if (!wanted()) return deferred;
+  }
+}
+
 async function autoSaveSelectedAlbum() {
   if (!currentUser) return null;
-  if (!selectedItem || selectedItem.type !== "album") return null;
+  if (selectedItem?.type !== "album") return null;
   const item = selectedItem;
-  const userId = currentUser.id;
-  const existingCatalogueAlbum = allAlbums.find((album) =>
-    albumIdentityMatches(album, item)
-  ) || null;
-
-  if (existingCatalogueAlbum) {
-    item.savedAlbumId = existingCatalogueAlbum.id;
-    item.albumId = existingCatalogueAlbum.id;
-    item.title = existingCatalogueAlbum.title;
-    item.artist = existingCatalogueAlbum.artist;
-    item.externalId = existingCatalogueAlbum.musicbrainz_release_id || existingCatalogueAlbum.external_id || item.externalId;
-    item.releaseGroupId = existingCatalogueAlbum.musicbrainz_release_group_id || item.releaseGroupId;
-    item.coverUrl = getAlbumArtworkUrl(existingCatalogueAlbum) || item.coverUrl || "";
-    item.releaseDate = existingCatalogueAlbum.original_release_date || existingCatalogueAlbum.release_date || item.releaseDate || "";
-    item.catalogueAutoAddStatus = "ready";
-  }
-  if (existingCatalogueAlbum) return existingCatalogueAlbum;
-
-  {
-    if (!item.externalId) {
-      item.catalogueAutoAddStatus = "needs_correction";
-      return null;
-    }
-    const requestKey = `${userId}:${item.externalId}`;
-    const bindCreatedAlbum = (album) => {
-      if (!album || selectedItem !== item) return album;
-      item.savedAlbumId = album.id;
-      item.albumId = album.id;
-      item.title = album.title;
-      item.artist = album.artist;
-      item.externalId = album.musicbrainz_release_id || album.external_id || item.externalId;
-      item.releaseGroupId = album.musicbrainz_release_group_id || item.releaseGroupId;
-      item.coverUrl = getAlbumArtworkUrl(album) || item.coverUrl || "";
-      item.releaseDate = album.original_release_date || album.release_date || item.releaseDate || "";
-      item.catalogueAutoAddStatus = "ready";
-      return album;
-    };
-    if (albumAutoSaveInFlight.has(requestKey)) {
-      return bindCreatedAlbum(await albumAutoSaveInFlight.get(requestKey));
-    }
-
-    const creation = (async () => {
-      const { data, error } = await supabaseClient.functions.invoke("remote-album-catalogue", {
-        body: {
-          release_id: item.externalId,
-          release_group_id: item.releaseGroupId || ""
-        }
-      });
-      if (currentUser?.id !== userId) return null;
-      if (error) {
-        const errorPayload = await readFunctionErrorPayload(error);
-        if (errorPayload?.status === "rate_limited") {
-          item.catalogueAutoAddStatus = "rate_limited";
-          item.catalogueAutoAddRetryAfter = Math.max(1, Number(errorPayload.retry_after_seconds || 60));
-          item.catalogueAutoAddReason = errorPayload.reason || "start_budget";
-          item.catalogueAutoAddRetryable = true;
-          return null;
-        }
-        if (errorPayload?.status === "import_in_progress" || errorPayload?.status === "temporarily_busy") {
-          item.catalogueAutoAddStatus = errorPayload.status;
-          item.catalogueAutoAddRetryAfter = Math.max(1, Number(errorPayload.retry_after_seconds || 5));
-          item.catalogueAutoAddReason = errorPayload.reason || "import_capacity_unavailable";
-          item.catalogueAutoAddRetryable = true;
-          return null;
-        }
-        item.catalogueAutoAddStatus = "failed";
-        item.catalogueAutoAddReason = errorPayload?.reason || "catalogue_request_failed";
-        item.catalogueAutoAddRetryable = errorPayload?.retryable !== false;
-        return null;
-      }
-      if (data?.status === "needs_correction") {
-        item.catalogueAutoAddStatus = "needs_correction";
-        item.catalogueAutoAddReason = data.reason || "catalogue_confirmation_required";
-        item.catalogueAutoAddRetryable = false;
-        return null;
-      }
-      if (data?.status !== "added" && data?.status !== "already_exists") {
-        item.catalogueAutoAddStatus = "failed";
-        item.catalogueAutoAddReason = data?.reason || "catalogue_creation_failed";
-        item.catalogueAutoAddRetryable = data?.retryable !== false;
-        return null;
-      }
-
-      await loadLibrary();
-      const album = allAlbums.find((candidate) => Number(candidate.id) === Number(data.album_id)) ||
-        allAlbums.find((candidate) => albumIdentityMatches(candidate, item)) || null;
-      if (!album || album.is_deleted) {
-        item.catalogueAutoAddStatus = "failed";
-        item.catalogueAutoAddReason = "catalogue_read_after_write_failed";
-        item.catalogueAutoAddRetryable = true;
-        return null;
-      }
-      invalidatePredictiveCatalogue();
-      renderLibrary();
-      renderRecommendations();
-      return album;
-    })();
-    albumAutoSaveInFlight.set(requestKey, creation);
-    try {
-      return bindCreatedAlbum(await creation);
-    } finally {
-      albumAutoSaveInFlight.delete(requestKey);
-    }
-  }
-
-  const key = `${userId}:${item.releaseGroupId || item.externalId || normaliseCompare(`${item.artist}-${item.title}`)}`;
-
-  const bindSavedAlbum = (album) => {
-    if (!album || selectedItem !== item) return album;
+  const session = capturePrivateSession();
+  const releaseId = String(item.externalId || "").toLowerCase();
+  const groupId = String(item.releaseGroupId || "").toLowerCase();
+  const keyFor = selection => `${String(selection?.externalId || "").toLowerCase()}:${String(selection?.releaseGroupId || "").toLowerCase()}`;
+  const releaseKey = keyFor(item);
+  const requestKey = `${session.generation}:${session.userId}:${releaseKey}`;
+  const bindCreatedAlbum = (album) => {
+    if (!album || selectedItem !== item || !isPrivateSessionCurrent(session)) return album;
     item.savedAlbumId = album.id;
     item.albumId = album.id;
     item.title = album.title;
@@ -13597,118 +13667,45 @@ async function autoSaveSelectedAlbum() {
     item.releaseGroupId = album.musicbrainz_release_group_id || item.releaseGroupId;
     item.coverUrl = getAlbumArtworkUrl(album) || item.coverUrl || "";
     item.releaseDate = album.original_release_date || album.release_date || item.releaseDate || "";
+    item.catalogueAutoAddStatus = "ready";
     return album;
   };
 
-  if (albumAutoSaveInFlight.has(key)) return bindSavedAlbum(await albumAutoSaveInFlight.get(key));
-
-  const save = (async () => {
-    const matches = (album, title, artist, releaseGroupId) =>
-      albumIdentityMatches(album, { ...item, title, artist, releaseGroupId });
-
-    const local = allAlbums.find((album) => matches(album, item.title, item.artist, item.releaseGroupId));
-    if (local) return local.is_deleted ? null : local;
-
-    // Resolution must be complete before the first catalogue mutation. Never
-    // fall back to a synthetic/manual album when MusicBrainz is unavailable.
-    if (!item.externalId) return null;
-    const detail = await fetchAlbumDetail(item.externalId);
-    const title = normaliseText(detail?.title);
-    const artist = normaliseText(detail?.["artist-credit"]?.map((credit) => credit.name || credit.artist?.name || "").join(", "));
-    const releaseGroupId = detail?.["release-group"]?.id;
-    const media = detail?.media;
-    const tracks = Array.isArray(media) ? media.flatMap((medium) => medium.tracks || []) : [];
-    if (detail?.id !== item.externalId || !title || !artist || !releaseGroupId ||
-        (item.releaseGroupId && item.releaseGroupId !== releaseGroupId) ||
-        !detail["artist-credit"].every((credit) => normaliseText(credit.name || credit.artist?.name)) ||
-        !tracks.length || !media.every((medium) => Array.isArray(medium.tracks) &&
-          medium.tracks.length > 0 && (medium["track-count"] == null || Number(medium["track-count"]) === medium.tracks.length)) ||
-        !tracks.every((track) => normaliseText(track.title || track.recording?.title))) return null;
-
-    // The catalogue cache can be stale or truncated. Restore the historical
-    // database conflict recovery, including the existing release-group key.
-    const findSavedAlbum = async () => {
-      const queries = [
-        { exactIdentity: true, run: () => supabaseClient.from("albums").select("*").eq("external_source", "musicbrainz").eq("external_id", detail.id).maybeSingle() },
-        { exactIdentity: true, run: () => supabaseClient.from("albums").select("*").eq("musicbrainz_release_group_id", releaseGroupId).maybeSingle() },
-        { exactIdentity: false, run: () => supabaseClient.from("albums").select("*").eq("title", title).eq("artist", artist).maybeSingle() }
-      ];
-      for (const query of queries) {
-        const { data, error } = await query.run();
-        if (error) throw error;
-        if (data && (query.exactIdentity || albumIdentityMatches(data, {
-          title, artist, externalId: detail.id, releaseGroupId
-        }))) return data;
-      }
-      return null;
-    };
-    let savedAlbum = await findSavedAlbum();
-    if (savedAlbum?.is_deleted) return null;
-    if (savedAlbum) {
-      await loadLibrary();
-      if (!allAlbums.some((album) => Number(album.id) === Number(savedAlbum.id))) allAlbums.push(savedAlbum);
-      return savedAlbum;
-    }
-    if (currentUser?.id !== userId) return null;
-
-    const coverUrl = item.coverUrl || item.cover_url ||
-      `https://coverartarchive.org/release/${encodeURIComponent(detail.id)}/front-250`;
-    const payload = {
-      title, artist, external_source: "musicbrainz", external_id: detail.id,
-      musicbrainz_release_id: detail.id, musicbrainz_release_group_id: releaseGroupId,
-      cover_art_url: coverUrl,
-      release_date: normaliseReleaseDate(detail.date || item.releaseDate)
-    };
-    const { data, error } = await supabaseClient.from("albums")
-      .upsert([payload], { onConflict: "external_source,external_id", ignoreDuplicates: true })
-      .select().maybeSingle();
-    if (error && error.code !== "23505") throw error;
-    savedAlbum = data || await findSavedAlbum();
-    if (!savedAlbum || savedAlbum.is_deleted) return null;
-    // A concurrent client may already have imported the canonical album.
-    // Do not overwrite its metadata or append tracks from another edition.
-    if (!data) {
-      await loadLibrary();
-      if (!allAlbums.some((album) => Number(album.id) === Number(savedAlbum.id))) allAlbums.push(savedAlbum);
-      return savedAlbum;
-    }
-
-    const { data: savedTracks, error: trackReadError } = await supabaseClient.from("songs").select("*").eq("album_id", savedAlbum.id);
-    if (trackReadError) throw trackReadError;
-    const knownTracks = savedTracks || [];
-    for (const [index, track] of tracks.entries()) {
-      const trackTitle = normaliseText(track.title || track.recording?.title);
-      const trackExternalId = track.recording?.id || "";
-      const exists = knownTracks.some((song) => normaliseCompare(song.title) === normaliseCompare(trackTitle) ||
-        (trackExternalId && song.external_source === "musicbrainz" && song.external_id === trackExternalId));
-      if (exists) continue;
-      const { data: song, error: songInsertError } = await supabaseClient.from("songs").insert([{
-        title: trackTitle, artist, album_id: savedAlbum.id, track_position: index + 1,
-        external_source: trackExternalId ? "musicbrainz" : "manual",
-        external_id: trackExternalId || `manual-track-${savedAlbum.id}-${index + 1}`
-      }]).select().single();
-      // Preserve the existing recording/title unique constraints; never move
-      // an existing recording to another album to evade a duplicate conflict.
-      if (songInsertError && songInsertError.code !== "23505") throw songInsertError;
-      if (song) knownTracks.push(song);
-    }
-
-    await loadLibrary();
-    if (!allAlbums.some((album) => Number(album.id) === Number(savedAlbum.id))) allAlbums.push(savedAlbum);
-    for (const song of knownTracks) if (!allSongs.some((row) => Number(row.id) === Number(song.id))) allSongs.push(song);
-    invalidatePredictiveCatalogue();
-    renderLibrary();
-    renderRecommendations();
-    return savedAlbum;
-  })();
-  albumAutoSaveInFlight.set(key, save);
-  try {
-    return bindSavedAlbum(await save);
-  } finally {
-    albumAutoSaveInFlight.delete(key);
+  const existing = allAlbums.find(album => !album.is_deleted && albumIdentityMatches(album, item));
+  if (existing) return bindCreatedAlbum(existing);
+  if (!releaseId) {
+    item.catalogueAutoAddStatus = "needs_correction";
+    return null;
   }
-}
 
+  let creation = albumAutoSaveInFlight.get(requestKey);
+  if (!creation) {
+    creation = (async () => {
+      const outcome = await invokeMemberCatalogue({ release_id: releaseId, release_group_id: groupId }, {
+        maxRetries: 2,
+        isWanted: () => selectedItem?.type === "album" && keyFor(selectedItem) === releaseKey
+      });
+      if (!isPrivateSessionCurrent(session) || !["added", "already_exists"].includes(outcome.status)) return { outcome };
+      const result = await loadAlbumDetailData({ type: "album", savedAlbumId: outcome.album_id }, { force: true });
+      if (!result?.album || result.album.is_deleted) {
+        return { outcome: { status: "failed", reason: "catalogue_read_after_write_failed", retryable: true } };
+      }
+      invalidatePredictiveCatalogue();
+      renderLibrary();
+      renderRecommendations();
+      return { album: result.album, outcome };
+    })().finally(() => albumAutoSaveInFlight.delete(requestKey));
+    albumAutoSaveInFlight.set(requestKey, creation);
+  }
+  const { album, outcome } = await creation;
+  if (!isPrivateSessionCurrent(session) || selectedItem !== item) return null;
+  if (album) return bindCreatedAlbum(album);
+  item.catalogueAutoAddStatus = outcome.status || "failed";
+  item.catalogueAutoAddReason = outcome.reason || "catalogue_request_failed";
+  item.catalogueAutoAddRetryable = outcome.retryable !== false;
+  item.catalogueAutoAddRetryAt = outcome.retryAt;
+  return null;
+}
 
 async function importSelectedAlbum() {
 
@@ -16248,7 +16245,11 @@ if (tabButton) {
     button.classList.toggle("active-search-tab", button === tabButton);
   });
 
+  const memberAlbums = globalSearchResults.querySelector("[data-member-album-results]");
+  memberAlbums?.classList.toggle("hidden", filter !== "all" && filter !== "albums");
+
   globalSearchResults.querySelectorAll("[data-result-group]").forEach((item) => {
+    if (memberAlbums?.contains(item)) return;
     item.classList.toggle(
       "hidden",
       filter !== "all" && item.dataset.resultGroup !== filter
@@ -16263,11 +16264,17 @@ if (tabButton) {
   });
 
   globalSearchResults.querySelectorAll(".show-more-row").forEach((row) => {
+    if (memberAlbums?.contains(row)) return;
     row.classList.toggle("hidden", filter !== "all");
   });
 
   return;
 }
+
+    if (event.target.closest("[data-load-more-albums]")) {
+      await loadMoreMemberAlbums();
+      return;
+    }
 
     const moreButton = event.target.closest(".show-more-results-btn");
 
@@ -16352,6 +16359,15 @@ if (tabButton) {
 
 
     selectedItem = groupedResults[group][index];
+    if (group === "albums" && isCurrentMemberAlbumSearch(memberAlbumSearch)) {
+      const state = memberAlbumSearch;
+      state.scrollY = window.scrollY;
+      state.openedIndex = index;
+      window.history.replaceState({ ...window.history.state, bomStageOneRoute: "search",
+        query: state.query, bomMemberAlbumSearch: state.generation }, "", window.location.href);
+      window.history.pushState({}, "", window.location.href);
+      updateRealShareLinkState(selectedItem);
+    }
     triggerSelectedArtistEasterEgg(selectedItem);
 
 
@@ -19710,8 +19726,8 @@ function bindSelectedAlbumSwipe() {
 
 
 const originalShowOnlySectionV32 = showOnlySection;
-showOnlySection = function(targetId) {
-  originalShowOnlySectionV32(targetId);
+showOnlySection = function(targetId, options) {
+  originalShowOnlySectionV32(targetId, options);
   applySectionTransition(targetId);
   if (targetId === "searchSection") clearRealShareLinkState();
   if (targetId === "settingsSection") {
@@ -19749,6 +19765,8 @@ window.toggleReviewEditor = function () {
 };
 
 window.addEventListener("popstate", async (event) => {
+  if (!isStageOnePresentation() && event.state?.bomMemberAlbumSearch &&
+      restoreMemberAlbumSearch(event.state.query)) return;
   if (event.state?.bomQuickRate) {
     selectedItem = null;
     await openQuickRate(event.state.bomQuickRate, {
@@ -19808,10 +19826,11 @@ window.addEventListener("popstate", async (event) => {
 window.addEventListener("click", (event) => {
   if (event.target.closest('[data-bom-action="retry-album-import"]')) {
     if (selectedItem?.type !== "album") return;
+    if (selectedItem.catalogueAutoAddRetryAt > Date.now()) return;
     delete selectedItem.catalogueAutoAddStarted;
     delete selectedItem.catalogueAutoAddStatus;
     delete selectedItem.catalogueAutoAddReason;
-    delete selectedItem.catalogueAutoAddRetryAfter;
+    delete selectedItem.catalogueAutoAddRetryAt;
     delete selectedItem.catalogueAutoAddRetryable;
     void renderSelectedItem();
     return;

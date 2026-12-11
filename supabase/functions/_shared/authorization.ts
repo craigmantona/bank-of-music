@@ -77,7 +77,8 @@ function getAdminClient() {
 }
 
 export async function requireAuthenticatedUser(
-  request: Request
+  request: Request,
+  { allowAnonymous = true } = {}
 ): Promise<AuthorizationResult> {
   const token = getBearerToken(request);
 
@@ -88,7 +89,7 @@ export async function requireAuthenticatedUser(
   const admin = getAdminClient();
   const { data: { user }, error } = await admin.auth.getUser(token);
 
-  if (error || !user) {
+  if (error || !user || (!allowAnonymous && user.is_anonymous)) {
     return {
       ok: false,
       response: jsonError("Invalid or expired session.", 401)

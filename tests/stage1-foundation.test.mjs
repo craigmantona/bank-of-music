@@ -41,7 +41,7 @@ test("the bridge delegates to existing functions", () => {
 });
 
 test("the presentation bridge and Discover helpers initialize outside section navigation", () => {
-  const navigationStart = app.indexOf("function showOnlySection(targetId)");
+  const navigationStart = app.indexOf("function showOnlySection(");
   const bridgeStart = app.indexOf("Stage 1 presentation bridge", navigationStart);
   const helperStart = app.indexOf("function refreshFeatureStates", bridgeStart);
   const discoverRenderStart = app.indexOf("function renderRecommendations()", helperStart);
@@ -58,7 +58,7 @@ test("the presentation bridge and Discover helpers initialize outside section na
 });
 
 test("the real Stage 1 Discover renderer can call its helper before any navigation", () => {
-  const navigationStart = app.indexOf("function showOnlySection(targetId)");
+  const navigationStart = app.indexOf("function showOnlySection(");
   const profileModalStart = app.indexOf("function createProfileModal()", navigationStart);
   const discoverRenderStart = app.indexOf("function renderRecommendations()", profileModalStart);
   const libraryRenderStart = app.indexOf("function renderLibrary()", discoverRenderStart);

@@ -273,7 +273,7 @@
     if (!app) return activate();
     if (route === "charts") await app.showCharts();
     else if (route === "ratings") app.showRatings();
-    else if (route === "search") await app.runSearch(event.state?.query || params.get("q") || "");
+    else if (route === "search" && !params.get("share")) await app.runSearch(event.state?.query || params.get("q") || "", { restore: true });
     else if (!params.get("share")) app.showDiscover();
     activate();
   });

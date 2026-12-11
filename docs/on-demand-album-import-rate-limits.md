@@ -1,101 +1,80 @@
-# On-demand album-import resource policy
+# Member album search and on-demand imports
 
-## Decision
+## Production findings
 
-Existing catalogue albums and all rating operations remain outside the import
-limiter. A request only enters import accounting after authentication, exact
-release validation and an exact existing-album lookup.
+On 10 December 2026, the published BOM JavaScript matched the current main
+branch. Supabase was running `remote-album-catalogue` version 11 with JWT
+verification enabled. Its three-argument reservation RPC limited members to 20
+starts per 10 minutes and 50 successful imports per rolling 24 hours. The
+project-wide ceiling was 100 in-flight or successful imports per rolling 24 hours. It also
+allowed eight transient failures per 15 minutes, ten invalid outcomes per
+hour, one active import per member, four globally, and one per exact release.
 
-New releases use outcome-aware accounting and short-lived leases:
+[PR #21](https://github.com/craigmantona/bank-of-music/pull/21) introduced the
+original five attempts per 10 minutes and 20 per 24 hours. Its one-argument
+RPC remains in the schema for older clients. The deployed function calls the
+three-argument RPC from [PR #23](https://github.com/craigmantona/bank-of-music/pull/23).
 
-| Protection | Limit | What it protects |
-| --- | ---: | --- |
-| One active import per user | 1 | Accidental multi-clicks and browser fan-out |
-| Active imports globally | 4 | Edge execution and MusicBrainz queue depth |
-| Same exact release | 1 active lease | Cross-user/process request coalescing |
-| Successful imports per user | 50 / rolling 24 hours | Deliberate catalogue growth |
-| Successful imports globally | 100 / rolling 24 hours | Free Plan database growth |
-| Distinct starts per user | 20 / rolling 10 minutes | Automated request abuse |
-| Transient failures per user | 8 / rolling 15 minutes | Retry storms during an outage |
-| Invalid/non-retryable results per user | 10 / rolling hour | Repeated bad release data |
+Predictive search uses the BOM catalogue, with seven suggestions and 20
+catalogue matches requested per result type. The production RPC caps each
+requested type at 50. Full search requests up to 60
+MusicBrainz releases, groups editions by release group and displays up to 30
+merged albums. Remote discovery excludes live albums, compilations and
+soundtracks. Existing catalogue matches still appear. These are result and
+eligibility rules. There is no search or album-open count per member session
+in the reviewed path. Previously, a failed remote artist or recording search
+could hide successful remote album results, and a failed track preview could
+prevent automatic import from starting.
 
-An already-existing release, a coalesced follower and a transient or invalid
-failure do not consume the successful-import allowance. Expired leases become
-transient failures rather than remaining stuck or being counted as successes.
-The scheduled five-album importer has separate coordination and accounting and
-is not changed by this policy.
+## Member policy
 
-## Evidence
+Completed imports carry no daily or session allowance. Existing albums open
+through the catalogue and keep their rating controls during provider backoff.
+For new albums, one active lease per member, four globally and one per exact
+release bound work across browsers and Edge instances. Eight invalid release
+outcomes within one minute pause that member until an invalid outcome leaves
+the window. Temporary provider or capacity deferrals do not spend this allowance.
+Expired leases release capacity.
 
-Production aggregate observations on 18 November 2026 (no user identifiers or
-rating contents were exported):
+Signed-in search and album metadata use an authenticated, fixed-route
+MusicBrainz reader. It shares the existing 1.1-second request interval with
+catalogue workers, uses BOM's contactable User-Agent, and honours provider
+Retry-After. A busy caller waits for a bounded period and can retry without
+building a reservation backlog. Successful metadata is cached for ten minutes
+in the Edge worker and concurrent identical reads share a request. Existing
+browser detail caching still applies. The exact-release payload used in
+validation is reused during import. [MusicBrainz API rate-limiting policy](https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting)
 
-- 13 reserved attempts across two users; the busiest user had 11 attempts.
-- 9 new albums produced 86 tracks: mean 9.56, median 9, range 8–12 tracks.
-- Recent Edge logs contained 21 import POSTs: 12 successful responses, 5 rate
-  limits and 4 transient upstream/server failures. The old accounting charged
-  those four failures like successful imports.
-- No adjacent attempts were within 10 seconds. Six were within a minute and the
-  median gap was about 60 seconds. Twenty starts per ten minutes is therefore
-  an abuse ceiling more than three times the observed normal cadence, not a
-  capacity mechanism.
-- Successful imports typically occupied the Edge Function for 6–8 seconds;
-  the observed maximum was about 11 seconds.
-- The production database was approximately 48 MB. Albums used about 1.6 MB,
-  songs about 11 MB and the original attempt table about 40 kB for 13 rows.
+Search keeps catalogue results and any successful remote sections when a
+provider section fails. Members can reveal prefetched albums in batches of
+ten, then request the next MusicBrainz page with **Load more albums**. Search
+retains existing BOM editions, deduplicates by release group and preserves
+expanded results and the active tab when returning from an album. Guest
+result limits continue to use the existing path.
 
-Current provider constraints:
+Import starts independently of the preview. Temporary
+deferrals carry Retry-After and receive up to two automatic retries for the
+album still being viewed. Longer waits or exhausted retries show a retry
+control. After a successful write or an existing-album match, the browser
+reads the saved album and its rating context by ID.
 
-- Supabase Free includes 500,000 Edge Function invocations per month. Free
-  Edge Functions have 256 MB memory, 150 seconds wall-clock duration and two
-  seconds CPU time. See [Supabase billing](https://supabase.com/docs/guides/platform/billing-on-supabase)
-  and [Edge Function limits](https://supabase.com/docs/guides/functions/limits).
-- Free database quota is 500 MB; disk enters read-only mode at its platform
-  threshold. See [database size](https://supabase.com/docs/guides/platform/database-size).
-- MusicBrainz requires a meaningful User-Agent and an average of no more than
-  one request per second from an IP. Excess traffic can receive 503 responses.
-  See the [MusicBrainz web service](https://musicbrainz.org/doc/Web_Service) and
-  [rate-limiting policy](https://musicbrainz.org/doc/MusicBrainz_API/Rate_Limiting).
+## Release recommendation
 
-The importer makes four MusicBrainz reads for a new album in its current safe
-resolution path, plus a Cover Art Archive HEAD and database reads/the atomic
-write. All MusicBrainz reads already pass through the shared database-backed
-1.1-second slot, so the external one-request-per-second constraint is the
-binding peak protection. Four simultaneous leases bound queueing while leaving
-ample room under the 150-second Edge wall time.
+Keep the change in draft until normal PR checks pass and a signed-in test
+against a local or existing staging environment confirms search, open, import
+and rating through more than 20 distinct albums. Exercise a provider pause,
+two members opening the same release, and reopening an existing rated album.
 
-At the global 100-success daily ceiling and the observed 9.56 tracks per album,
-the worst allowed on-demand growth is about 956 songs/day. It is intentionally
-far below multiplying the 50/user allowance by every account. This ceiling is
-adjustable after enough production history exists; it should be reviewed using
-successful imports, database growth, lease contention and failure outcomes,
-not raw button taps.
+If approved, apply only the new migration, deploy `remote-album-catalogue`
+with JWT verification, then publish the web assets. The deployed migration
+ledger records the earlier import policies as versions `20261118144106` and
+`20261118203012`; use the targeted production migration procedure for this
+repository. The SQL changes affect only import coordination. The catalogue
+writer, rating policies, guest path and scheduled-import code retain their
+existing rules.
 
-## Trade-offs
-
-- Fifty successful imports/day is roughly five times the observed busiest-user
-  activity. It permits long discovery sessions but still makes a compromised
-  account finite.
-- The 100/day global ceiling may briefly defer a legitimate user during an
-  exceptional site-wide import day. That is preferable to uncontrolled shared
-  catalogue growth on the Free Plan; existing albums and ratings continue.
-- Followers receive a short retryable “already being added” response rather
-  than holding another Edge invocation open. The first request performs the
-  work; a later retry reuses the stored album through the existing-album path.
-- MusicBrainz/network failures get their own retry allowance. Eight in fifteen
-  minutes tolerates the observed four-failure incident twice over while
-  stopping a manual or scripted retry storm.
-
-## Deployment and non-destructive rollback
-
-1. Apply `20261118210000_outcome_aware_remote_album_import_limits.sql`.
-2. Deploy `remote-album-catalogue` with JWT verification preserved.
-3. Publish the site so the new busy/coalesced states are displayed.
-
-The migration only adds private accounting columns/table/functions and does not
-update catalogue, song, rating, profile or Auth records. The previous
-one-argument reservation RPC remains available during deployment and rollback,
-so migration-first rollout does not break the previous Edge version. If the
-Edge deployment must be rolled back, redeploy that previous version; the new
-accounting table and history can remain in place. No catalogue rollback or data
-deletion is required.
+For rollback, restore the previous web assets before the previous Edge
+Function. Both Edge versions can use the revised three-argument reservation
+RPC, so the database change can remain in place. Review request deferrals,
+import success, queue contention and database usage during the release
+window using the existing operational tools.
