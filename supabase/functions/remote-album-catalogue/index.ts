@@ -103,9 +103,12 @@ async function readMemberMetadata(request: Request, body: Record<string, unknown
     }
 
     const kinds = body.albums_only ? ["release"] as const : ["release", "artist", "recording"] as const;
-    const reads = await Promise.allSettled(kinds.map(kind =>
-      musicBrainzGet(`/${kind}/?query=${encodeURIComponent(query)}&fmt=json&limit=${body.albums_only ? 5 : searchLimits[kind]}`)
-    ));
+    const read = (kind: typeof kinds[number]) =>
+      musicBrainzGet(`/${kind}/?query=${encodeURIComponent(query)}&fmt=json&limit=${body.albums_only ? 5 : searchLimits[kind]}`);
+    // Give albums the first provider slot, including a short recovery, before
+    // optional artist and track results compete for the same capacity.
+    const reads = await Promise.allSettled([read("release")]);
+    reads.push(...await Promise.allSettled(kinds.slice(1).map(read)));
     const results: Record<string, unknown> = {};
     const unavailable: string[] = [];
     let retryAfter = 0;
@@ -368,6 +371,7 @@ Deno.serve(async (request) => {
       // Edition qualifiers such as "(Deluxe)" belong to the release. Group
       // eligibility must compare the canonical release-group title instead.
       request: { title: releaseGroupTitle, release_group_id: groupId, release_id: releaseId },
+      exactRelease,
       musicBrainzGet: path => path === groupPath ? Promise.resolve(releaseGroup) :
         path === exactPath ? Promise.resolve(exactRelease) : musicBrainzGet(path),
       findExisting,

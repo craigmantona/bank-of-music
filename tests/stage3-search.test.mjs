@@ -20,7 +20,7 @@ function loadSearchUI() {
 
 test("Stage 3 search presentation loads only in the Stage 1 chain", () => {
   assert.match(html, /get\("ui"\) !== "legacy"/);
-  assert.match(html, /bom-search\.js\?v=4/);
+  assert.match(html, /bom-search\.js\?v=5/);
   assert.match(app, /isStageOnePresentation\(\) && window\.BOMSearchUI/);
 });
 
@@ -68,6 +68,16 @@ test("search includes loading, empty and retryable error states", () => {
   assert.match(ui.renderEmpty("Bowie"), /No results found/);
   assert.match(ui.renderError("Bowie"), /Search couldn’t load/);
   assert.match(ui.renderError("Bowie"), /Try again/);
+});
+
+test("a deferred first album page has a visible in-place retry", () => {
+  const ui = loadSearchUI();
+  const markup = ui.renderAlbumSection([], {
+    hasMore: true, retry: true, message: "MusicBrainz album results are temporarily unavailable."
+  });
+  assert.match(markup, /role="status">MusicBrainz album results are temporarily unavailable/);
+  assert.match(markup, /data-load-more-albums>Retry album search/);
+  assert.match(ui.renderAlbumSection([], { hasMore: true }), /data-load-more-albums>Load more albums/);
 });
 
 test("search is namespaced, responsive and avoids legacy styling", () => {
