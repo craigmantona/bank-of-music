@@ -176,3 +176,28 @@ test("the rendered search selection retains exact saved occurrence and album con
   assert.equal(explicit.albumId, 1517);
   assert.doesNotMatch(source, /supabaseClient|\.from\(|\.rpc\(/);
 });
+
+test("guest search keeps existing catalogue matches when MusicBrainz returns no results", async () => {
+  const results = { dataset: {} };
+  const message = {};
+  const helper = app.slice(app.indexOf("function mapMusicBrainzSearchAlbums"), app.indexOf("async function memberSearchCatalogueMatches"));
+  const context = vm.createContext({
+    AbortController, currentUser: null, globalSearchGeneration: 0, memberAlbumSearch: null,
+    globalSearchAbortController: null, globalSearchInput: { value: "Gentleman Jim" },
+    globalSearchResults: results, globalSearchMessage: message,
+    isStageOnePresentation: () => true,
+    window: { BOMSearchUI: {
+      renderLoading: () => "loading", render: model => model.albums[0]?.title, renderEmpty: () => "empty"
+    } },
+    searchLocalCatalogue: async () => ({ artists: [], albums: [{ title: "Gentleman Jim", savedAlbumId: 2093 }], songs: [] }),
+    buildStageOneSearchModel: (_query, groups) => groups, mergeSearchResultGroups: (local, remote) => local,
+    capturePrivateSession: () => null, fetchMusicBrainz: async () => ({ json: async () => ({}) }),
+    cleanSearchText: text => text, sortBySearchScore: items => items,
+    setMessage: (target, value) => { target.textContent = value; },
+    console: { error: (_label, error) => { throw error; } }
+  });
+  vm.runInContext(helper + searchSource, context);
+  await context.runGlobalSearch();
+  assert.equal(results.innerHTML, "Gentleman Jim");
+  assert.equal(JSON.parse(results.dataset.results).albums[0].savedAlbumId, 2093);
+});

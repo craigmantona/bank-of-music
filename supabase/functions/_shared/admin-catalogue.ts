@@ -337,12 +337,14 @@ export async function resolveExistingAlbumRelease({
 export async function resolveRequestedAlbum({
   artist,
   request,
+  exactRelease,
   musicBrainzGet,
   findExisting,
   artworkAvailable = async () => true
 }: {
   artist: { id: string; name: string; country?: string };
   request: RequestedAlbum;
+  exactRelease?: any;
   musicBrainzGet: (path: string) => Promise<any>;
   findExisting: (identity: any) => Promise<any | null>;
   artworkAvailable?: (url: string) => Promise<boolean>;
@@ -398,7 +400,13 @@ export async function resolveRequestedAlbum({
   }
 
   const group = exactGroups[0];
-  const releases = await releasesForGroup(group.id, musicBrainzGet);
+  // The exact lookup already identifies a release approved by MusicBrainz.
+  // Keep group, artist and track validation below and browse legacy responses
+  // that do not explicitly establish an official edition.
+  const verifiedExact = request.release_id && exactRelease?.id === request.release_id &&
+    exactRelease["release-group"]?.id === group.id && exactRelease.status === "Official" &&
+    artistCreditIds(exactRelease).has(artist.id.toLowerCase()) ? exactRelease : null;
+  const releases = verifiedExact ? [verifiedExact] : await releasesForGroup(group.id, musicBrainzGet);
   const official = releases.filter((release: any) =>
     (!release.status || release.status === "Official") &&
     artistCreditIds(release).has(artist.id.toLowerCase())
@@ -444,7 +452,7 @@ export async function resolveRequestedAlbum({
     }
   }
 
-  const detail = await completeRelease(selected.id, musicBrainzGet);
+  const detail = verifiedExact || await completeRelease(selected.id, musicBrainzGet);
   if (detail?.id !== selected.id || detail?.["release-group"]?.id !== group.id ||
       !artistCreditIds(detail).has(artist.id.toLowerCase())) {
     return { ...base, status: "failed", reason: "release_identity_validation_failed" };

@@ -6442,6 +6442,7 @@ function updateMemberAlbumResults(state, { focusIndex } = {}) {
   const page = {
     hasMore: state.visible < state.albums.length || state.nextOffset !== null,
     loading: Boolean(state.pageController),
+    retry: state.nextOffset === 0 && state.visible >= state.albums.length,
     message: state.message || ""
   };
   const filter = globalSearchResults.querySelector(".active-search-tab")?.dataset.searchFilter || "all";
@@ -6740,11 +6741,11 @@ ${item.versionCount > 1 ? `<div class="result-meta">+ ${item.versionCount - 1} o
 
   }
 
-  function renderLegacyMemberAlbums(albums, { hasMore, loading, message }) {
+  function renderLegacyMemberAlbums(albums, { hasMore, loading, message, retry }) {
     return `${albums.length ? `<div class="section-divider" data-group="albums">Albums</div>` : ""}
       ${albums.map((album, index) => renderResultItem(album, "albums", index)).join("")}
       ${hasMore ? `<div class="show-more-row"><span class="small" role="status">${escapeHtml(message || "")}</span>
-        <button class="secondary-btn" type="button" data-load-more-albums${loading ? " disabled" : ""}>${loading ? "Loading albums…" : "Load more albums"}</button></div>` : ""}`;
+        <button class="secondary-btn" type="button" data-load-more-albums${loading ? " disabled" : ""}>${loading ? "Loading albums…" : retry ? "Retry album search" : "Load more albums"}</button></div>` : ""}`;
   }
 
   function renderAvailableResults(groupedResults, albumPage = null) {
@@ -6752,14 +6753,16 @@ ${item.versionCount > 1 ? `<div class="result-meta">+ ${item.versionCount - 1} o
       memberAlbumSearch = {
         session: capturePrivateSession(), generation: searchGeneration, query,
         albums: groupedResults.albums, visible: Math.min(5, groupedResults.albums.length),
-        nextOffset: albumPage.nextOffset, message: "",
+        nextOffset: albumPage.nextOffset, message: albumPage.nextOffset === 0 ? "MusicBrainz album results are temporarily unavailable." : "",
         renderAlbums: isStageOnePresentation() && window.BOMSearchUI
           ? window.BOMSearchUI.renderAlbumSection : renderLegacyMemberAlbums
       };
       groupedResults = { ...groupedResults, albums: groupedResults.albums.slice(0, 5) };
     }
     const albumPaging = albumPage ? {
-      hasMore: memberAlbumSearch.visible < memberAlbumSearch.albums.length || albumPage.nextOffset !== null
+      hasMore: memberAlbumSearch.visible < memberAlbumSearch.albums.length || albumPage.nextOffset !== null,
+      retry: albumPage.nextOffset === 0 && memberAlbumSearch.visible >= memberAlbumSearch.albums.length,
+      message: memberAlbumSearch.message
     } : null;
     if (isStageOnePresentation() && window.BOMSearchUI) {
       const searchModel = { ...buildStageOneSearchModel(query, groupedResults), albumPaging };
@@ -7064,8 +7067,7 @@ const songs = sortBySearchScore(
 
 
 
-    if (!(memberSearch ? albumOffset !== null || groupedResults.artists.length || groupedResults.albums.length || groupedResults.songs.length :
-      artists.length || albums.length || songs.length)) {
+    if (albumOffset === null && !groupedResults.artists.length && !groupedResults.albums.length && !groupedResults.songs.length) {
 
       setMessage(globalSearchMessage, partialSearch ? "Some MusicBrainz results are temporarily unavailable. Search again to retry." : "No results found.");
       globalSearchResults.innerHTML = isStageOnePresentation() && window.BOMSearchUI
@@ -13641,7 +13643,8 @@ async function invokeMemberCatalogue(body, { signal, maxRetries = 0, isWanted = 
     const seconds = Math.max(1, Number(result.retry_after_seconds) || 3);
     const wait = Math.ceil(seconds * 1000) + 100 + Math.floor(Math.random() * 250);
     const deferred = { ...result, retryAt: Date.now() + wait };
-    if (!wanted() || attempt >= maxRetries || seconds > 10) return deferred;
+    const retries = result.reason === "musicbrainz_temporarily_unavailable" ? Math.min(maxRetries, 1) : maxRetries;
+    if (!wanted() || attempt >= retries || seconds > 10) return deferred;
     await new Promise(resolve => window.setTimeout(resolve, wait));
     if (!wanted()) return deferred;
   }

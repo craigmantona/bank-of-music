@@ -197,6 +197,72 @@ test("signed-in member searches, opens, imports and rates 25 distinct albums usi
   }
 });
 
+test("short provider failures recover in the same search and import, before the atomic writer", async () => {
+  const db = await newDatabase();
+  const exact = { ...release(29), title: "Gentleman Jim",
+    "artist-credit": [{ name: "Jim Reeves", artist: { id: artist } }],
+    "release-group": { ...release(29)["release-group"], title: "Gentleman Jim" },
+    media: [{ "track-count": 12, tracks: Array.from({ length: 12 }, (_, index) => ({
+      id: fixtureId(5, 290 + index), position: index + 1, title: `Track ${index + 1}`,
+      recording: { id: fixtureId(6, 290 + index) }
+    })) }]
+  };
+  const seen = [];
+  const temporarilyUnavailable = () => new Response(null, { status: 503, headers: { "Retry-After": "1" } });
+  const groupId = exact["release-group"].id;
+  try {
+    await db.exec("set role service_role");
+    const call = makeHandler(db, async url => {
+      const path = new URL(url);
+      if (path.hostname === "coverartarchive.org") return new Response(null, { status: 404 });
+      if (path.pathname.endsWith("/release/")) {
+        assert.equal(path.searchParams.get("query"), "Gentleman Jim");
+        seen.push("album search");
+        if (seen.length === 1) return temporarilyUnavailable();
+        return Response.json({ count: 1, releases: [exact] });
+      }
+      if (path.pathname.endsWith("/artist/") || path.pathname.endsWith("/recording/")) {
+        seen.push("supplementary search");
+        return Response.json({});
+      }
+      if (path.pathname.endsWith(`/release/${exact.id}`)) {
+        seen.push("exact release");
+        return Response.json(exact);
+      }
+      if (path.pathname.endsWith(`/release-group/${groupId}`)) {
+        seen.push("release group");
+        if (seen.filter(kind => kind === "release group").length === 1) return temporarilyUnavailable();
+        return Response.json({ ...exact["release-group"], "artist-credit": exact["artist-credit"], "first-release-date": exact.date });
+      }
+      assert.fail(`Redundant or unexpected provider request to ${path.pathname}`);
+    });
+
+    const search = await call({ action: "search_metadata", query: "Gentleman Jim" });
+    assert.equal(search.status, 200);
+    const searchBody = await search.json();
+    assert.deepEqual(searchBody.unavailable, []);
+    const selected = searchBody.results.release.releases[0];
+    assert.equal(selected.id, exact.id);
+    const response = await call({ release_id: selected.id, release_group_id: selected["release-group"].id });
+    const saved = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(saved));
+    assert.equal(saved.status, "added");
+    assert.equal(saved.track_count, 12);
+    assert.deepEqual(seen, [
+      "album search", "album search", "supplementary search", "supplementary search",
+      "exact release", "release group", "release group"
+    ]);
+    assert.deepEqual((await db.query("select outcome from public.remote_album_import_attempts")).rows, [{ outcome: "succeeded" }]);
+    assert.deepEqual((await db.query("select count(*)::int as n from public.remote_album_import_leases")).rows, [{ n: 0 }]);
+
+    await db.exec(`set role authenticated; set request.jwt.claim.sub = '${member}';`);
+    await db.query("insert into ratings(user_id, album_id, rating) values ($1,$2,8)", [member, saved.album_id]);
+    assert.deepEqual((await db.query("select rating::int from ratings where album_id=$1", [saved.album_id])).rows, [{ rating: 8 }]);
+  } finally {
+    await db.close();
+  }
+});
+
 test("MusicBrainz reader coalesces reads, caches successful responses and defers a long Retry-After", async () => {
   const calls = [], waits = [];
   let time = 0, next = 0;

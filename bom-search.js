@@ -46,10 +46,10 @@
     </section>`;
   }
 
-  function renderAlbumPagination({ hasMore, loading, message }) {
+  function renderAlbumPagination({ hasMore, loading, message, retry }) {
     return `<div data-member-album-controls${hasMore ? "" : ' class="hidden"'}>
       <span class="small" role="status">${escapeHtml(message || "")}</span>
-      ${hasMore ? `<div class="show-more-row"><button type="button" data-load-more-albums${loading ? " disabled" : ""}>${loading ? "Loading albums…" : "Load more albums"}</button></div>` : ""}
+      ${hasMore ? `<div class="show-more-row"><button type="button" data-load-more-albums${loading ? " disabled" : ""}>${loading ? "Loading albums…" : retry ? "Retry album search" : "Load more albums"}</button></div>` : ""}
     </div>`;
   }
 
