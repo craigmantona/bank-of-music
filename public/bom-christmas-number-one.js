@@ -102,8 +102,34 @@
     </li>`).join("");
   }
 
+  function renderContributionRule(rule) {
+    if (rule !== "announced" && rule !== "enabled") return "";
+    const notice = rule === "announced" ? "<strong>Proposed tie-break for this year, pending approval.</strong> " : "";
+    return `<p class="bom-cno-contribution-rule">${notice}Each member has one vote. The song with the most votes wins. If songs tie for first, we add up the song and album ratings their voters have saved across BOM when voting closes. Every rating counts once, whatever its score. If the totals are still tied, Admin records the final decision.</p>`;
+  }
+
+  function renderAdminContribution(results, closed) {
+    const status = results.contributionSnapshotStatus;
+    if (status === "pending" || status === "invalid") {
+      const message = status === "invalid" ? "The cutoff snapshot is invalid. Reveal approval is blocked."
+        : closed ? "The cutoff snapshot is pending. Reveal approval is blocked."
+        : "Contribution totals will be captured at the voting cutoff.";
+      return `<p class="bom-cno-tie-alert">${message}</p>`;
+    }
+    const calculation = results.contributionCalculation;
+    if (!calculation) return "";
+    const rows = calculation.leaders.map(row => `<tr><th scope="row">${esc(row.title)} · ${esc(row.artist)}</th><td>${number(row.votes)}</td><td>${number(row.songRatings)}</td><td>${number(row.albumRatings)}</td><td>${number(row.total)}</td></tr>`).join("");
+    const caption = `Contribution totals at the voting cutoff on ${esc(londonDate(calculation.cutoff))} UK time`;
+    return rows
+      ? `<div class="bom-cno-contribution-table" tabindex="0" role="region" aria-label="First-place contribution calculation"><table><caption>${caption}</caption><thead><tr><th scope="col">Song</th><th scope="col">Votes</th><th scope="col">Song ratings</th><th scope="col">Album ratings</th><th scope="col">Total</th></tr></thead><tbody>${rows}</tbody></table></div>`
+      : `<p>${caption}. The contribution tie-break was unnecessary.</p>`;
+  }
+
   function renderReveal(results, { preview = false } = {}) {
     if (results?.publicationBlocked) {
+      if (["pending", "invalid"].includes(results.contributionSnapshotStatus)) {
+        return '<section class="bom-cno-reveal is-blocked"><h3>Awaiting a valid voting-cutoff snapshot</h3><p>Reveal approval is blocked.</p></section>';
+      }
       const leaders = (results.leaderTie || []).map(candidate => `<li><strong>${esc(candidate.title)}</strong><span>${esc(candidate.artist)} · ${number(candidate.votes)} votes</span></li>`).join("");
       return `<section class="bom-cno-reveal is-blocked" aria-labelledby="bomCnoRevealTitle">
         <p>WINNER ANNOUNCEMENT ${preview ? "PREVIEW" : ""}</p><h3 id="bomCnoRevealTitle" tabindex="-1">First place is tied</h3>
@@ -115,9 +141,9 @@
     return `<section class="bom-cno-reveal" aria-labelledby="bomCnoRevealTitle">
       <p>THE BANK OF MUSIC · CHRISTMAS NUMBER 1 ${esc(results.year)}</p>
       <div class="bom-cno-winner-mark" aria-hidden="true">1</div><h3 id="bomCnoRevealTitle" tabindex="-1">${esc(results.winner.title)}</h3><h4>${esc(results.winner.artist)}</h4>
-      <p>${number(results.winner.votes)} vote${Number(results.winner.votes) === 1 ? "" : "s"}${results.winner.tieResolved ? " · selected after a documented first-place tie resolution" : ""}</p>
+      <p>${number(results.winner.votes)} vote${Number(results.winner.votes) === 1 ? "" : "s"}${results.winner.tieResolved ? " · selected after a documented first-place tie resolution" : results.winner.contributionTieBreak ? " · won the member-contribution tie-break" : ""}</p>
       ${spotifyLink(results.winner)}
-      <div class="bom-cno-countdown-list"><h4>The festive top 10</h4><ol reversed start="10">${[...(results.ranking || []).slice(0, 10)].reverse().map(row => `<li><span>${esc(row.title)}</span><small>${esc(row.artist)} · ${number(row.votes)} votes${row.isTied ? " · tied; ordered title A–Z" : ""}</small></li>`).join("")}</ol></div>
+      <div class="bom-cno-countdown-list"><h4>The festive top 10</h4><ol reversed start="10">${[...(results.ranking || []).slice(0, 10)].reverse().map(row => `<li><span>${esc(row.title)}</span><small>${esc(row.artist)} · ${number(row.votes)} votes${row.isTied ? row.voteRank === 1 ? " · tied on votes" : " · tied; ordered title A–Z" : ""}</small></li>`).join("")}</ol></div>
     </section>`;
   }
 
@@ -162,6 +188,7 @@
     const open = state.phase === "open";
     return `<section class="bom-cno-public-vote">
       <header><p>${open ? "VOTING IS OPEN" : "VOTING OPENS 1 DECEMBER"}</p><h2>Choose the song that should be Christmas Number 1</h2><span>One choice per BOM member. Change it any time until 20 December at 23:59 UK time; only your latest selection counts.</span></header>
+      ${renderContributionRule(state.contributionRule)}
       <div class="bom-cno-countdown" role="timer" data-cno-public-countdown>${esc(countdownLabel(schedule))}<small>Christmas Eve reveal · 24 December</small></div>
       ${saved ? `<aside class="bom-cno-public-saved"><small>Your saved choice</small><strong>${esc(saved.title)}</strong><span>${esc(saved.artist)}</span></aside>` : ""}
       <div class="bom-cno-catalogue-tools"><label class="bom-cno-search"><span>Search the curated 100</span><input type="search" data-cno-public-search value="${esc(view.query)}" placeholder="Song or artist" autocomplete="off"></label>${sortControl(view.sortMode, "data-cno-public-sort")}</div>
@@ -291,10 +318,17 @@
       const release = state.payload.release;
       const closed = now().getTime() >= Date.parse(schedule.closesAt);
       const revealed = release?.revealApproved && now().getTime() >= Date.parse(schedule.revealsAt);
+      const rule = results.contributionRule;
+      const ruleAction = rule === "off" ? ["announce_contribution_rule", "Show proposed tie-break to members"]
+        : rule === "announced" ? ["enable_contribution_rule", "Enable member-contribution tie-break"] : null;
+      const canSetRule = state.year >= 2026 && !closed && !release?.revealApproved && ruleAction;
+      const contributionBlocked = ["pending", "invalid"].includes(results.contributionSnapshotStatus);
       const officialControls = state.scenario === "official" && release ? `<section class="bom-cno-official-controls" aria-label="Official annual approvals">
         <p>Public RPC grants ${release.released ? "active" : "awaiting release approval"}. Voting approval ${release.votingApproved ? "recorded" : "pending"}. Reveal approval ${release.revealApproved ? "recorded" : "pending"}.</p>
         <div><button type="button" data-cno-year-action="${release.votingApproved ? "revoke_voting" : "approve_voting"}"${state.busy || (release.votingApproved && results.turnout > 0) ? " disabled" : ""}>${release.votingApproved ? "Revoke voting approval" : "Approve annual voting"}</button>
         <button type="button" data-cno-year-action="${release.revealApproved ? "revoke_reveal" : "approve_reveal"}"${state.busy || !closed || revealed || (!release.revealApproved && (!results.turnout || results.publicationBlocked)) ? " disabled" : ""}>${release.revealApproved ? "Revoke reveal approval" : "Approve Christmas Eve reveal"}</button></div>
+        ${canSetRule ? `<button type="button" data-cno-year-action="${ruleAction[0]}"${state.busy ? " disabled" : ""}>${ruleAction[1]}</button>` : ""}
+        ${rule === "enabled" ? "<p>Member-contribution tie-break enabled for this year.</p>" : ""}
         <p role="status">${esc(state.message)}</p>
       </section>` : "";
       const canResolve = state.scenario === "tie" || (state.scenario === "official" && closed && !revealed && tieLeaders.length > 1);
@@ -316,12 +350,13 @@
       ${officialControls}
       <div data-cno-panel>${state.tab === "vote" ? `<section class="bom-cno-vote-panel">
         <header><div><p>YOUR ${state.year} PREVIEW VOTE</p><h3>Choose the song that should be Christmas Number 1</h3><span>You may change your choice until 20 December at 23:59 UK time. Only the latest selection counts.</span></div>${saved ? `<aside><small>Saved preview selection</small><strong>${esc(saved.title)}</strong><span>${esc(saved.artist)}</span></aside>` : ""}</header>
+        ${renderContributionRule(rule)}
         <div class="bom-cno-catalogue-tools"><label class="bom-cno-search"><span>Search the curated 100</span><input type="search" data-cno-search value="${esc(state.query)}" placeholder="Song or artist" autocomplete="off"></label>${sortControl(state.sortMode, "data-cno-sort")}</div>
         <div class="bom-cno-choices">${cards.html || `<p class="bom-cno-empty">No festive songs match that search.</p>`}</div>
         ${!state.query && cards.total > 12 && !state.showAll ? `<button class="bom-cno-show-all" type="button" data-cno-show-all>Show all ${cards.total} songs</button>` : ""}
         ${pending ? `<div class="bom-cno-confirm"><div><small>${pending.id === preview.selectedCandidateId ? "CURRENT SELECTION" : "CONFIRM YOUR CHOICE"}</small><strong>${esc(pending.title)}</strong><span>${esc(pending.artist)}</span></div><button type="button" data-cno-confirm${state.busy ? " disabled" : ""}>${state.busy ? "Saving…" : pending.id === preview.selectedCandidateId ? "Selection saved" : "Confirm preview vote"}</button></div>` : ""}
         <p class="bom-cno-message" role="status" aria-live="polite">${esc(state.message)}</p>
-      </section>` : state.tab === "results" ? `<section class="bom-cno-results"><header><div><p>ADMIN ONLY · HIDDEN FROM MEMBERS</p><h3>${state.year} ${results.preview === false ? "official" : "preview"} standings</h3><span>${results.preview === false ? "Read-only official vote counts." : "Simulated results for safe private testing."} Lower-rank vote ties use title A–Z ordering and are labelled transparently.</span></div><strong>${number(results.turnout)}<small>turnout</small></strong></header><ol>${rankingRows(results)}</ol>${results.publicationBlocked ? `<div class="bom-cno-tie-alert"><b>First-place tie detected</b><span>A documented resolution is required before a single Number 1 can be approved.</span></div>` : state.scenario === "tie" ? `<div class="bom-cno-tie-alert is-resolved"><b>Preview tie resolved</b><span>The winner announcement preview is now available. Official votes and approvals remain untouched.</span></div>` : ""}${canResolve ? `<div class="bom-cno-tie-resolution"><header><p>${state.scenario === "tie" ? "PREVIEW-ONLY DECISION" : "OFFICIAL TIE RESOLUTION"}</p><h4>Document the tied winner</h4><span>Choose one of the joint leaders and record the reason.</span></header><div class="bom-cno-tie-options">${tieLeaders.map(candidate => `<button type="button" data-cno-tie-winner="${esc(candidate.id)}" aria-pressed="${state.tieWinnerId === candidate.id}"><strong>${esc(candidate.title)}</strong><span>${esc(candidate.artist)} · ${number(candidate.votes)} votes</span></button>`).join("")}</div><label><span>Resolution note · at least 20 characters</span><textarea data-cno-tie-note rows="3" placeholder="Document how the tied winner was selected">${esc(state.tieNote)}</textarea></label><button class="bom-cno-resolve-tie" type="button" data-cno-resolve-tie${state.busy || !state.tieWinnerId || state.tieNote.trim().length < 20 ? " disabled" : ""}>${state.busy ? "Recording…" : results.publicationBlocked ? "Record preview resolution" : "Update preview resolution"}</button><p class="bom-cno-message" role="status" aria-live="polite">${esc(state.message)}</p><small>Preview data only · no official vote, annual approval, result snapshot or audit record is changed.</small></div>` : ""}</section>` : `${renderReveal(results, { preview: true })}${renderArchive(results.archive || [])}`}</div>`;
+      </section>` : state.tab === "results" ? `<section class="bom-cno-results"><header><div><p>ADMIN ONLY · HIDDEN FROM MEMBERS</p><h3>${state.year} ${results.preview === false ? "official" : "preview"} standings</h3><span>${results.preview === false ? "Read-only official vote counts." : "Simulated results for safe private testing."} Lower-rank vote ties use title A–Z ordering and are labelled transparently.</span></div><strong>${number(results.turnout)}<small>turnout</small></strong></header><ol>${rankingRows(results)}</ol>${renderAdminContribution(results, closed)}${results.publicationBlocked && !contributionBlocked ? `<div class="bom-cno-tie-alert"><b>First-place tie detected</b><span>A documented resolution is required before a single Number 1 can be approved.</span></div>` : state.scenario === "tie" ? `<div class="bom-cno-tie-alert is-resolved"><b>Preview tie resolved</b><span>The winner announcement preview is now available. Official votes and approvals remain untouched.</span></div>` : ""}${canResolve ? `<div class="bom-cno-tie-resolution"><header><p>${state.scenario === "tie" ? "PREVIEW-ONLY DECISION" : "OFFICIAL TIE RESOLUTION"}</p><h4>Document the tied winner</h4><span>Choose one of the songs still tied for first and record the reason.</span></header><div class="bom-cno-tie-options">${tieLeaders.map(candidate => `<button type="button" data-cno-tie-winner="${esc(candidate.id)}" aria-pressed="${state.tieWinnerId === candidate.id}"><strong>${esc(candidate.title)}</strong><span>${esc(candidate.artist)} · ${number(candidate.votes)} votes</span></button>`).join("")}</div><label><span>Resolution note · at least 20 characters</span><textarea data-cno-tie-note rows="3" placeholder="Document how the tied winner was selected">${esc(state.tieNote)}</textarea></label><button class="bom-cno-resolve-tie" type="button" data-cno-resolve-tie${state.busy || !state.tieWinnerId || state.tieNote.trim().length < 20 ? " disabled" : ""}>${state.busy ? "Recording…" : state.scenario === "official" ? "Record official resolution" : results.publicationBlocked ? "Record preview resolution" : "Update preview resolution"}</button><p class="bom-cno-message" role="status" aria-live="polite">${esc(state.message)}</p>${state.scenario === "tie" ? "<small>Preview data only · no official vote, annual approval, result snapshot or audit record is changed.</small>" : "<small>Reveal approval is a separate step.</small>"}</div>` : ""}</section>` : `${renderReveal(results, { preview: true })}${renderArchive(results.archive || [])}`}</div>`;
     }
 
     async function refresh() {
@@ -346,13 +381,17 @@
       const officialAction = event.target.closest("[data-cno-year-action]");
       if (officialAction) {
         const action = officialAction.dataset.cnoYearAction;
-        if (!window.confirm(`${officialAction.textContent.trim()} for ${state.year}?`)) return;
+        const approvalNote = action === "enable_contribution_rule"
+          ? "I confirm release approval and that existing voters have been notified." : "";
+        const prompt = `${officialAction.textContent.trim()} for ${state.year}?`;
+        if (!window.confirm(approvalNote ? `${prompt} ${approvalNote}` : prompt)) return;
         state.busy = true;
         render();
         try {
-          await bridge.manageChristmasNumberOneYear(state.year, action);
+          await bridge.manageChristmasNumberOneYear(state.year, action, null, approvalNote);
           await refresh();
-          state.message = "Annual approval updated.";
+          state.message = action === "announce_contribution_rule" ? "The proposed rule is visible in voting."
+            : action === "enable_contribution_rule" ? "The contribution tie-break is enabled." : "Annual approval updated.";
         } catch (error) {
           state.message = error.message || "The approval could not be changed.";
         }
@@ -367,7 +406,7 @@
       const choice = event.target.closest("[data-cno-select]");
       if (choice) { state.pendingId = choice.dataset.cnoSelect; state.message = "Review and confirm this preview selection below."; render(); return; }
       const tieWinner = event.target.closest("[data-cno-tie-winner]");
-      if (tieWinner) { state.tieWinnerId = tieWinner.dataset.cnoTieWinner; state.message = "Add a documented reason, then record this preview-only resolution."; render(); return; }
+      if (tieWinner) { state.tieWinnerId = tieWinner.dataset.cnoTieWinner; state.message = "Add a documented reason, then record the resolution."; render(); return; }
       if (event.target.closest("[data-cno-show-all]")) { state.showAll = true; render(); return; }
       if (event.target.closest("[data-cno-refresh]")) { await refresh(); return; }
       if (event.target.closest("[data-cno-resolve-tie]") && state.tieWinnerId && state.tieNote.trim().length >= 20) {

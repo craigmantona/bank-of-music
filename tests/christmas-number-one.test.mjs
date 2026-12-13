@@ -13,8 +13,8 @@ const [app, html, client, css, migration, futureGrants, rollback, manifestJson, 
 ]);
 const manifest = JSON.parse(manifestJson);
 
-function clientHelpers(confirm) {
-  const context = { window: { confirm, setInterval() { return 1; }, clearInterval() {} }, Date, Intl, Object, Array, String, Number, Math };
+function clientHelpers(confirm, document, bridge) {
+  const context = { document, window: { confirm, BOMPresentationBridge: bridge, setInterval() { return 1; }, clearInterval() {} }, Date, Intl, Object, Array, String, Number, Math };
   vm.runInNewContext(client, context);
   return context.window.BOMChristmasNumberOneUI;
 }
@@ -28,8 +28,8 @@ test("the new vote is default-off and has no public navigation or automatic Dece
   assert.match(app, /memberFeatureMode\("christmas-number-one"\) !== "live"/);
   assert.match(app, /competition\.data\?\.votingApproved/);
   assert.match(app, /BOM_DISABLE_OPTIONAL_EDGE_ADMIN_TOOLS !== true/);
-  assert.match(app, /script\.src = "bom-christmas-number-one\.js\?v=5"/);
-  assert.match(app, /style\.href = "bom-christmas-number-one\.css\?v=4"/);
+  assert.match(app, /script\.src = "bom-christmas-number-one\.js\?v=6"/);
+  assert.match(app, /style\.href = "bom-christmas-number-one\.css\?v=5"/);
   assert.equal(/<script[^>]+bom-christmas-number-one\.js/.test(html), false);
 });
 
@@ -182,13 +182,14 @@ test("official Admin renders annual approval buttons and uses the existing votin
   let votingApproved = false;
   let turnout = 12;
   let publicationBlocked = false;
+  let contribution = {};
   let now = new Date("2026-12-09T12:00:00Z");
   const schedule = { opensAt: "2026-12-01T00:00:00Z", closesAt: "2026-12-21T00:00:00Z", revealsAt: "2026-12-24T00:00:00Z" };
   const bridge = {
     async loadChristmasNumberOneAdminPreview(year) {
       return {
         state: { year, candidates: [], schedule },
-        results: { year, turnout, publicationBlocked, ranking: [], leaderTie: [] },
+        results: { year, turnout, publicationBlocked, ranking: [], leaderTie: [], ...contribution },
         release: { released: true, votingApproved, revealApproved: false }
       };
     },
@@ -225,4 +226,52 @@ test("official Admin renders annual approval buttons and uses the existing votin
   turnout = 12;
   await selectOfficial();
   assert.match(panel.innerHTML, /data-cno-year-action="approve_reveal">Approve Christmas Eve reveal/);
+  const clickResults = () => listeners.get("click")({
+    target: { closest: selector => selector.includes("data-cno-tab") ? { dataset: { cnoTab: "results" } } : null }
+  });
+  publicationBlocked = true;
+  contribution = { contributionRule: "enabled", contributionSnapshotStatus: "invalid" };
+  await selectOfficial();
+  await clickResults();
+  assert.match(panel.innerHTML, /cutoff snapshot is invalid/);
+  assert.doesNotMatch(panel.innerHTML, /data-cno-resolve-tie/);
+
+  publicationBlocked = false;
+  contribution = { contributionRule: "enabled", contributionSnapshotStatus: "ready",
+    contributionCalculation: { cutoff: schedule.closesAt, leaders: [
+      { title: "A < B", artist: "Artist", votes: 12, songRatings: 2, albumRatings: 3, total: 5 }
+    ] }
+  };
+  await selectOfficial();
+  await clickResults();
+  assert.match(panel.innerHTML, /<caption>Contribution totals at the voting cutoff on 21 Dec, 00:00 UK time/);
+  assert.match(panel.innerHTML, /A &lt; B · Artist<\/th><td>12<\/td><td>2<\/td><td>3<\/td><td>5<\/td>/);
+});
+
+test("member voting explains the proposed rule before activation and keeps the Admin calculation private", async () => {
+  let rule = "off";
+  const dialog = {
+    dataset: {}, setAttribute() {}, addEventListener() {}, querySelector() {},
+    showModal() { this.open = true; }
+  };
+  const document = {
+    getElementById() { return null; }, createElement() { return dialog; },
+    body: { append(element) { element.isConnected = true; } }
+  };
+  const ui = clientHelpers(null, document, {
+    async loadChristmasNumberOnePublicState() {
+      return { phase: "open", schedule: {}, candidates: [], contributionRule: rule,
+        contributionCalculation: { leaders: [{ title: "Hidden candidate", songRatings: 123456 }] } };
+    }
+  });
+  await ui.openPublic("live");
+  assert.doesNotMatch(dialog.innerHTML, /ratings their voters/);
+  rule = "announced";
+  await ui.openPublic("live");
+  assert.match(dialog.innerHTML, /Proposed tie-break for this year, pending approval/);
+  assert.match(dialog.innerHTML, /Every rating counts once, whatever its score/);
+  rule = "enabled";
+  await ui.openPublic("live");
+  assert.match(dialog.innerHTML, /If songs tie for first/);
+  assert.doesNotMatch(dialog.innerHTML, /pending approval|Hidden candidate|123456/);
 });

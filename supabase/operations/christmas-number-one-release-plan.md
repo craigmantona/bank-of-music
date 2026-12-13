@@ -20,9 +20,16 @@ Feature Management controls Christmas Top 100, Christmas Number 1 and the James 
 ## Voting and publication
 
 - Voting opens on 1 December at 00:00 and closes when 21 December begins in Europe/London. The final voting minute is 20 December at 23:59. The database clock applies these dates even when activation takes place late.
-- Reveal eligibility begins on 24 December at 00:00 UK time. After voting closes, review the official standings in Admin. If first place is tied, choose one of the tied entries and record a reason of at least 20 characters with separate approval.
+- Reveal eligibility begins on 24 December at 00:00 UK time. After voting closes, review the official standings in Admin. When first place remains tied under the year’s rule, choose one of the remaining joint leaders and record a reason of at least 20 characters with separate approval.
 - With explicit reveal approval, choose **Approve Christmas Eve reveal**. Verify the winner, top 10 and annual archive from a member session at or after the reveal time. The published snapshot is permanent.
 - **Archived** opens the published annual winners and results as read-only, including after year rollover. Rating collection archives show read-only catalogue and community data.
+
+## Member-contribution tie-break release
+
+1. Obtain separate release authorization and notify existing voters before merging, applying the migration, deploying, or enabling the revised rules. For 2026, complete the approved release and annual setup before 00:00 UK time on 21 December. Each later season is configured through the same year controls.
+2. In **Admin → Feature Management → Christmas Number 1 competition tools → Official results and approvals**, select the year and choose **Show proposed tie-break to members**. Verify the proposed rule in a member’s voting dialog. After the announced rule has been checked and the change is authorized for that year, choose **Enable member-contribution tie-break**. Both steps are recorded in the annual audit.
+3. Confirm the existing pg_cron scheduler uses GMT or UTC, and check the **bom-christmas-contribution-cutoff** job. It first runs at 00:00 UK time on 21 December, with retries every five minutes through 01:55. The rating write guards capture the same cutoff state if the job is delayed. A rating change racing an in-flight cutoff may need a retry.
+4. In **Admin results**, check the frozen vote, song-rating and album-rating totals for all joint vote leaders. If capture is still pending after the scheduled retries, an authorized database operator can retry the same job command. If Admin reports an invalid snapshot, stop the reveal for investigation. The existing documented tie procedure and separate Christmas Eve reveal approval apply.
 
 ## Non-destructive disable
 

@@ -43,3 +43,29 @@
     grid-column: 1 / -1;
   }
 }
+
+.bom-cno-contribution-rule {
+  margin-block: .75rem;
+}
+
+.bom-cno-contribution-table {
+  overflow-x: auto;
+  margin-block: 1rem;
+}
+
+.bom-cno-contribution-table table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.bom-cno-contribution-table caption,
+.bom-cno-contribution-table th,
+.bom-cno-contribution-table td {
+  padding: .4rem .6rem;
+  text-align: left;
+}
+
+.bom-cno-contribution-table td {
+  font-variant-numeric: tabular-nums;
+}
