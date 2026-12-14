@@ -18,6 +18,8 @@ for file in \
   logo.jpeg \
   bom-email-announcements.js \
   bom-feature-management.js \
+  bom-achievements.js \
+  bom-achievements.css \
   bom-admin-catalogue.js \
   bom-album.js \
   bom-artist-hero.js \

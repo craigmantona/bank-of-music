@@ -10,6 +10,7 @@
  <title>Bank of Music</title>
  
  <link rel="stylesheet" href="style.css?v=93&listening-ui=6&apple-playlists=2&amazon-music=1&soundiiz=2&seasonal-features=1&christmas-discover=1" />
+ <link rel="stylesheet" href="bom-achievements.css?v=1" />
  <script>
   /* Stage 1 assets are development-only and add no requests to the legacy UI. */
   if (new URLSearchParams(window.location.search).get("ui") !== "legacy") {
@@ -187,6 +188,7 @@
    <section class="card" id="recommendationsSection">
      <h2>Recommended Albums</h2>
      <p class="small">Albums you may want to rate next.</p>
+     <aside id="bomTrophyTeaser" hidden></aside>
      <div id="recommendationsList"></div>
    </section>
  
@@ -207,6 +209,8 @@
      <div id="selectedItemDetail"></div>
    </section>
    
+   <section class="hidden" id="bomTrophyRoom" aria-label="My Trophy Room"></section>
+
    <section class="card hidden" id="settingsSection">
   <button
     id="musicSettingsReturnBtn"
@@ -595,6 +599,10 @@
          <div id="christmasNumberOneAdminPreview"></div>
        </details>
      </section>
+     <details id="bomTrophyAdmin" class="admin-panel hidden" data-admin-only="true">
+       <summary>Achievement Management</summary>
+       <div data-trophy-admin-body></div>
+     </details>
      <div id="emailAnnouncementsAdmin"></div>
      <div id="earlyAccessAdmin"></div>
      <div id="adminDashboard"></div>
@@ -658,12 +666,13 @@
   <script src="artist-easter-eggs.js?v=1"></script>
   <script src="bom-email-announcements.js?v=2"></script>
   <script src="bom-feature-management.js?v=1"></script>
-  <script src="app.js?v=202&autocomplete=2&search-autosave=1&listening-ui=6&email-announcements=2&apple-playlists=2&amazon-music=1&soundiiz=2&seasonal-features=3&member-album-import=3"></script>
+  <script src="bom-achievements.js?v=1"></script>
+  <script src="app.js?v=202&autocomplete=2&search-autosave=1&listening-ui=6&email-announcements=2&apple-playlists=2&amazon-music=1&soundiiz=2&seasonal-features=3&member-album-import=3&achievements=1"></script>
   <script src="bom-admin-catalogue.js?v=10"></script>
 <script>
   if (new URLSearchParams(window.location.search).get("ui") !== "legacy") {
     var foundationScript = document.createElement("script");
-    foundationScript.src = "bom-foundation.js?v=13&autocomplete=2&album-pages=1";
+    foundationScript.src = "bom-foundation.js?v=13&autocomplete=2&album-pages=1&achievements=1";
     foundationScript.addEventListener("load", function () {
       var albumScript = document.createElement("script");
       albumScript.src = "bom-album.js?v=12";

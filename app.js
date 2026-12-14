@@ -604,6 +604,8 @@ async function openSongDetail(song, trigger = null, { force = false } = {}) {
 
 
 function showOnlySection(targetId, { preserveSearchFocus = false } = {}) {
+  if (targetId === "bomTrophyRoom" && !window.BOMAchievements?.isAvailable()) targetId = "recommendationsSection";
+  const trophyNavigation = targetId === "bomTrophyRoom" || currentSectionId === "bomTrophyRoom";
 
   if (targetId && targetId !== currentSectionId) {
     previousSectionId = currentSectionId || "searchSection";
@@ -617,6 +619,7 @@ function showOnlySection(targetId, { preserveSearchFocus = false } = {}) {
   "detailSection",
   "chartsSection",
   "settingsSection",
+  "bomTrophyRoom",
   "adminSection"
 ].forEach((id) => {
 
@@ -629,6 +632,7 @@ function showOnlySection(targetId, { preserveSearchFocus = false } = {}) {
   });
 
   setActiveTopNav(targetId);
+  if (trophyNavigation) window.dispatchEvent(new Event("bom:trophy-navigation"));
   if (targetId === "recommendationsSection" || targetId === "adminSection") void refreshFeatureStates();
 
   if (targetId === "searchSection" && !preserveSearchFocus) {
@@ -2867,9 +2871,8 @@ document.addEventListener("click", (event) => {
 });
 
 function updateSessionUI() {
-  if (!sessionStatus || !authCard) return;
-
-  if (passwordRecovery?.isActive()) return;
+  if (!sessionStatus || !authCard || passwordRecovery?.isActive()) return;
+  globalThis.window?.BOMAchievements?.sync(currentUser?.is_anonymous ? "" : currentUser?.id || "");
 
   if (currentUser) {
     const displayName = getUserDisplayName();
@@ -4244,6 +4247,8 @@ function purgePrivateSessionUI() {
 }
 
 function invalidatePrivateSessionState() {
+  window.BOMAchievements?.reset();
+  if (currentSectionId === "bomTrophyRoom") showOnlySection("recommendationsSection");
   artistRenderGeneration += 1;
   renderSelectedItem.generation = (renderSelectedItem.generation || 0) + 1;
   allAlbumRatings = [];
@@ -10160,6 +10165,7 @@ async function saveAlbumReview(albumId) {
   }
 
   message.textContent = "Review posted.";
+  globalThis.window?.BOMAchievements?.activity();
 
 await renderSelectedItem();
 
@@ -14998,6 +15004,7 @@ async function saveAlbumRating(albumId, ratingValue = null) {
 
 
   upsertLocalAlbumRating(albumId, rating);
+  globalThis.window?.BOMAchievements?.activity();
 
   if (ratingValue === null) updateStageOneAlbumRatingUi(albumId);
 
@@ -15032,6 +15039,7 @@ async function deleteAlbumRating(albumId) {
   if (!isPrivateSessionCurrent(sessionSnapshot)) return false;
 
   removeLocalAlbumRating(albumId);
+  globalThis.window?.BOMAchievements?.activity();
   updateStageOneAlbumRatingUi(albumId);
   renderLibrary();
   renderRecommendations();
@@ -15114,6 +15122,7 @@ async function saveTrackRating(songId, ratingValue = null) {
 
   if (!isPrivateSessionCurrent(sessionSnapshot)) return false;
 
+  globalThis.window?.BOMAchievements?.activity();
   if (canonicalSongId) upsertLocalSongRating(null, rating, canonicalSongId);
   ratingSongIds.forEach((ratingSongId) => {
     if (!canonicalSongId) upsertLocalSongRating(ratingSongId, rating);
@@ -15200,6 +15209,7 @@ async function saveCanonicalRecordingRating(canonicalSongId, rating) {
   }
   if (!isPrivateSessionCurrent(sessionSnapshot)) return false;
   upsertLocalSongRating(null, Number(rating), canonicalSongId);
+  globalThis.window?.BOMAchievements?.activity();
   getSongRatingOccurrenceIdsForCanonical(canonicalSongId).forEach(updateTrackRowUi);
   renderLibrary();
   return true;
@@ -19378,6 +19388,7 @@ async function renderPublicProfile(profile) {
         <button type="button" class="secondary-btn" data-profile-copy-link="${escapeHtml(profileUrl)}">Copy profile link</button>
       </div>
 
+      <section class="bom-trophy-showcase" data-trophy-showcase hidden></section>
       <div class="profile-section-title">Top rated albums</div>
       <div class="profile-top-albums"> 
         ${topAlbums.length ? topAlbums.map((item, index) => `
@@ -19411,6 +19422,7 @@ document.body.classList.add("profile-open");
 profileModal.scrollTop = 0;
 
 const profilePanel = profileModal.querySelector(".profile-card-panel");
+void window.BOMAchievements?.addShowcase(profile.id,profileModal.querySelector("[data-trophy-showcase]"));
 
 if (profilePanel) {
   profilePanel.scrollTop = 0;
@@ -19882,6 +19894,7 @@ function renderProfileModalContent() {
           <h2>${escapeHtml(displayHandle)}${window.BOMEarlyAccess?.badge(currentProfile?.is_founding_member) || ""}</h2>
           <p>Member ${escapeHtml(memberNumber)}</p>
 <button type="button" id="editHandleBtn" class="secondary-btn">Edit handle</button>
+<button type="button" class="secondary-btn" data-trophy-open data-bom-trophy-entry ${window.BOMAchievements?.isAvailable() ? "" : "hidden"}>My Trophy Room</button>
 
 <button type="button"
         id="logoutProfileBtn"
@@ -20487,6 +20500,14 @@ earlyAccessAdmin?.addEventListener("submit", async event => {
   } catch (error) { message.textContent = error.message; }
 });
 
+window.BOMAchievements?.configure({
+  client: supabaseClient,
+  openRoom: () => {
+    hideUserProfile();
+    showOnlySection("bomTrophyRoom");
+    window.scrollTo(0,0);
+  }
+});
 showOnlySection("recommendationsSection");
 initialiseSeasonalFeatureManagement();
 window.dispatchEvent(new CustomEvent("bom:presentation-ready"));
