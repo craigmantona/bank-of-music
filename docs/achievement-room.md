@@ -82,8 +82,9 @@ already-awarded totals per definition, and verify the underlying feature states
 and seed manifest sizes. Do not treat a multi-page report on an actively changing
 database as a single snapshot. Use a read-only repeatable-read transaction on the
 approved restore for a reconciled report. The preview API exposes aggregate
-counts only to verified administrators. No production eligibility totals have
-been measured for this change.
+counts only to verified administrators. Keep the aggregate production
+forecast private and rerun the report against the approved snapshot before
+authorising a backfill.
 
 After explicit release approval, follow the protected-main procedure and keep
 automatic production deployment disabled. Confirm the approved build hash, the
