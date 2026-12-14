@@ -547,13 +547,14 @@ begin
           and (progress.checked_at is null or progress.checked_at < rollout.backfill_started_at)
       ) into unaccounted;
       if unaccounted then
-        update bom_achievements.settings set backfill_scanned = false, backfill_cursor = null;
+        update bom_achievements.settings set backfill_scanned = false, backfill_cursor = null where singleton;
       else
         update bom_achievements.settings set backfill_scanned = true,
-          backfill_cursor = coalesce(last_id,backfill_cursor), backfill_pending = false;
+          backfill_cursor = coalesce(last_id,backfill_cursor), backfill_pending = false where singleton;
       end if;
     else
-      update bom_achievements.settings set backfill_scanned = swept, backfill_cursor = coalesce(last_id,backfill_cursor);
+      update bom_achievements.settings set backfill_scanned = swept, backfill_cursor = coalesce(last_id,backfill_cursor)
+      where singleton;
     end if;
     return processed + scanned;
   end if;
@@ -834,14 +835,15 @@ begin
         set state = next_state,
             launched_at = case when next_state = 'live' then coalesce(launched_at,clock_timestamp()) else launched_at end,
             backfill_started_at = case when next_state = 'live' and launched_at is null then clock_timestamp() else backfill_started_at end,
-            backfill_pending = backfill_pending or (next_state = 'live' and launched_at is null);
+            backfill_pending = backfill_pending or (next_state = 'live' and launched_at is null)
+        where singleton;
     elsif p_action = 'recalculate' then
       if current_settings.state <> 'live' or current_settings.launched_at is null then
         raise exception 'The room must be Live to queue a recalculation' using errcode = '22023';
       end if;
-      delete from bom_achievements.backfill_retry;
+      delete from bom_achievements.backfill_retry where user_id is not null;
       update bom_achievements.settings set backfill_cursor = null, backfill_scanned = false,
-        backfill_started_at = clock_timestamp(), backfill_pending = true;
+        backfill_started_at = clock_timestamp(), backfill_pending = true where singleton;
     else
       update bom_achievements.awards set revoked_at = clock_timestamp(),favourite = false,showcased = false
       where user_id = (p_data->>'member')::uuid and achievement = input_key and revoked_at is null;
