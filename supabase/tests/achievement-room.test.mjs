@@ -9,6 +9,7 @@ import test from "node:test";
 
 const require = createRequire(process.env.CATALOGUE_TEST_PACKAGE || import.meta.url);
 const { PGlite } = require("@electric-sql/pglite");
+const { pgcrypto } = require("@electric-sql/pglite/contrib/pgcrypto");
 const sources = readFileSync(new URL("./fixtures/achievement-sources.sql", import.meta.url), "utf8");
 const migration = readFileSync(new URL("../migrations/20261214102051_bom_achievement_room.sql", import.meta.url), "utf8");
 const member = "b0000000-0000-4000-8000-000000000001";
@@ -19,7 +20,7 @@ const rec = "b0000000-0000-4000-8000-000000000100";
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWZkAAAAASUVORK5CYII=";
 
 async function setup(t) {
-  const db = new PGlite();
+  const db = new PGlite({ extensions: { pgcrypto } });
   t.after(() => db.close());
   await db.exec(sources);
   await db.exec(migration);
@@ -225,11 +226,12 @@ test("admin publishing validates criteria, artwork, version and immutable requir
   assert.equal(revised.position,22);
 });
 
-test("deduplicates verified imports and keeps prospective successes after attempt retention", async t => {
+test("captures private import evidence while Hidden and credits it only after definition approval", async t => {
   const db = await setup(t);
   const release = "b0000000-0000-4000-8000-000000004001";
   const anotherRelease = "b0000000-0000-4000-8000-000000004002";
   const group = "b0000000-0000-4000-8000-000000009001";
+  await definition(db,"fixture-import-credit","imports",1,{state:"admin_preview"});
   await db.exec(`
     insert into albums (id,artist,musicbrainz_release_id,musicbrainz_release_group_id,created_at,external_source,external_id) values
       (1,'An act','${release}','${group}','2024-09-01T01:00Z','musicbrainz','${release}'),
@@ -238,15 +240,68 @@ test("deduplicates verified imports and keeps prospective successes after attemp
       (1,'${member}','${release}','${group}','2024-09-01',null,'started'),
       (2,'${member}','${anotherRelease}','${group}','2024-10-01',null,'started'),
       (3,'${other}','${release}','${group}','2024-10-01',null,'started'),
-      (4,'${other}','${anotherRelease}','${group}','2024-10-01',null,'started');
-    update remote_album_import_attempts set outcome='succeeded',completed_at='2024-11-01' where id in (1,2,3);
+      (4,'${other}','${anotherRelease}','${group}','2024-10-01',null,'started'),
+      (5,'${anonymous}','${release}','${group}','2024-09-01',null,'started'),
+      (6,'${other}','${anotherRelease}','${release}','2024-10-01',null,'started'),
+      (7,'${other}','${anotherRelease}','${group}','2024-10-01',null,'started');
+    update remote_album_import_attempts set outcome='succeeded',completed_at='2024-11-01' where id in (1,2,3,5,6);
     update remote_album_import_attempts set outcome='already_exists',completed_at='2024-11-01' where id = 4;
+    update remote_album_import_attempts set outcome='succeeded',completed_at='2024-10-01T00:30Z' where id = 7;
   `);
-  assert.equal(await one(db,"select count(*)::int from bom_achievements.imports"),1);
+  assert.deepEqual((await db.query("select user_id, release_group, imported_at::text from bom_achievements.imports")).rows,
+    [{user_id:member,release_group:group,imported_at:"2024-11-01 00:00:00+00"}]);
   assert.equal((await one(db,"select bom_achievements.metrics($1,null,null,false)",[member])).imports,1);
   assert.equal((await one(db,"select bom_achievements.metrics($1,null,null,false)",[other])).imports,0);
+  await asRole(db,member);
+  await assert.rejects(db.exec("select * from bom_achievements.imports"),{code:"42501"});
+  for (const action of ["room","summary","notices"]) assert.deepEqual(await self(db,action),{available:false});
+  await asRole(db,admin);
+  assert.deepEqual((await manage(db,"report")).criteria["fixture-import-credit"],{eligible:1,pending:0,withoutAward:1});
+  await db.exec("reset role");
+  assert.equal(await one(db,"select bom_achievements.run_batch(12)"),0);
+  assert.equal(await one(db,"select count(*)::int from bom_achievements.awards"),0);
   await db.exec("delete from remote_album_import_attempts");
   assert.equal((await one(db,"select bom_achievements.metrics($1,null,null,false)",[member])).imports,1);
+  await db.exec("update bom_achievements.settings set state='live',launched_at=now()");
+  assert.equal(await one(db,"select bom_achievements.refresh($1,true)",[member]),true);
+  assert.equal(await one(db,"select count(*)::int from bom_achievements.awards"),0);
+  await db.exec("update bom_achievements.definitions set state='live' where key='fixture-import-credit'");
+  await one(db,"select bom_achievements.refresh($1,true)",[member]);
+  assert.equal(await one(db,"select achievement from bom_achievements.awards where user_id=$1",[member]),"fixture-import-credit");
+});
+
+test("administrator report continuations are opaque, scoped and expiring", async t => {
+  const db = await setup(t);
+  await definition(db,"fixture-founders","founding",1);
+  await asRole(db,admin);
+  const scope = {key:"fixture-founders",limit:1};
+  const report = await manage(db,"report",scope);
+  assert.equal(report.scanned,1);
+  assert.match(report.cursor,/^[0-9a-f]{128,1024}$/);
+  assert.doesNotMatch(JSON.stringify(report),new RegExp([member,other,admin].join("|")));
+  assert.notEqual((await manage(db,"report",scope)).cursor,report.cursor);
+  assert.deepEqual((await manage(db,"report",{...scope,cursor:report.cursor})).criteria,{});
+  for (const invalid of [
+    {...scope,cursor:member},
+    {...scope,cursor:"00"},
+    {...scope,cursor:report.cursor.replace(/.$/, digit => digit === "0" ? "1" : "0")},
+    {...scope,cursor:report.cursor,limit:2},
+    {...scope,cursor:report.cursor,key:"other-definition"}
+  ]) await assert.rejects(manage(db,"report",invalid),{code:"22023"});
+
+  await asRole(db,member);
+  await assert.rejects(manage(db,"report",{...scope,cursor:report.cursor}),{code:"42501"});
+  await asRole(db,null,"anon");
+  await assert.rejects(manage(db,"report",{...scope,cursor:report.cursor}),{code:"42501"});
+  await db.exec(`reset role; update public.profiles set is_admin=true where id='${other}'`);
+  const expired = await one(db,`select encode(extensions.pgp_sym_encrypt(jsonb_build_object(
+    'actor',$1::uuid,'after',$2::uuid,'key','fixture-founders','pageSize',1,'expires',now()-interval '1 second'
+    )::text,report_cursor_secret,'cipher-algo=aes256'),'hex') from bom_achievements.settings`,[admin,member]);
+  await asRole(db,other);
+  await assert.rejects(manage(db,"report",{...scope,cursor:report.cursor}),{code:"22023"});
+  await asRole(db,admin);
+  await assert.rejects(manage(db,"report",{...scope,cursor:expired}),{code:"22023"});
+  assert.equal((await manage(db,"report",{limit:12})).cursor,null);
 });
 
 test("repeated backfill pages preserve eligible awards, and room archival still allows consent withdrawal", async t => {

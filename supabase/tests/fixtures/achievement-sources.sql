@@ -8,6 +8,8 @@ alter default privileges in schema public grant all on functions to anon, authen
 
 create schema auth;
 create schema private;
+create schema extensions;
+create extension pgcrypto with schema extensions;
 grant usage on schema auth to authenticated,anon;
 create function auth.uid() returns uuid language sql stable as $$
   select (nullif(current_setting('request.jwt.claims',true),'')::jsonb->>'sub')::uuid

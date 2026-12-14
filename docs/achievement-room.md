@@ -46,10 +46,17 @@ were Live. Bond was Hidden. Use the actual production feature state at release.
   an administrator, a reason, and an audit entry. Revoked awards are not
   automatically reinstated. Published criteria are immutable. A changed rule
   requires a new definition. Retrospective awards use the actual award time.
-- Only verified successful member import outcomes count. The existing attempt
-  table is operational and subject to retention. A durable prospective ledger
-  preserves attributed release-group successes after launch. Do not extrapolate
-  from missing attempts. The launch inventory marks both import awards for review.
+- From migration installation, including Hidden and Admin Preview, the private
+  import ledger keeps only the registered member ID, verified MusicBrainz release
+  group and completion time. A successful new catalogue import is required.
+  Already-existing albums, attempts that did not complete, and inconsistent
+  catalogue matches contribute nothing. The key prevents counting retries or
+  multiple editions of a release group for the same member. Auth account deletion
+  removes that member's rows. Hidden mode issues no awards or notices and exposes
+  no progress. Once an import definition is approved for Live, previously verified
+  imports can count. Credit retained historical evidence only when the existing
+  success record and catalogue row verify it. Do not reconstruct missing events.
+  Keep both import definitions in Admin Preview until their coverage is verified.
 - The Tastemaker uses the existing explicit public top-albums opt-in with 10
   catalogue-linked ratings eligible for the public Top 10. Current publication is historical evidence only while it is
   still opted in. No older publication date is inferred.
@@ -93,12 +100,48 @@ report or have a trusted operator query
 `bom_achievements.eligibility_page(NULL, 12)` in a read-only session and walk
 the returned cursor to exhaustion. Record the eligible, publishable and
 already-awarded totals per definition, and verify the underlying feature states
-and seed manifest sizes. Do not treat a multi-page report on an actively changing
-database as a single snapshot. Use a read-only repeatable-read transaction on the
-approved restore for a reconciled report. The preview API exposes aggregate
-counts only to verified administrators. Keep the aggregate production
-forecast private and rerun the report against the approved snapshot before
-authorising a backfill.
+and seed manifest sizes. Use one read-only repeatable-read transaction on the
+approved restore for a reconciled report. The browser report can span different
+database snapshots. Its API returns aggregate counts and an encrypted continuation
+to verified administrators. The token is bound to the requesting administrator,
+definition filter and page size and expires 30 minutes after the first page. It
+does not store report sessions or publish member IDs. Restart after it expires.
+The trusted operator retains UUID keyset pagination within the private schema.
+Preflight `pgcrypto` in the existing `extensions` schema. Keep the per-installation
+key private and out of test exports. To invalidate outstanding browser tokens,
+regenerate `report_cursor_secret` through an approved database operation.
+Keep the aggregate production forecast private and rerun the report against the
+approved snapshot before authorising a backfill.
+
+### Private pre-release verification
+
+- Use an isolated synthetic fixture and the reviewed member frontend for the
+  Mac and iPhone review. Require owner authentication before serving the app,
+  every asset and every API request. If using the Mac on a trusted local network,
+  use verified temporary HTTPS and a short-lived owner credential. Keep private
+  artwork behind that same boundary. Use disposable member identities with earned
+  and locked examples, favourites, opt-in showcases, individual and grouped
+  unlocks and a retrospective welcome. Test the actual member layout and include
+  all eligible collections. Inspect deferred definitions separately with Admin
+  access. Record the Safari version, artwork, navigation, scrolling, detail,
+  progress, celebrations, sign-out and second-account behaviour. Remove the
+  temporary access and any preview certificate trust after the session.
+- Use a separately approved, independent synthetic-only Supabase project for
+  hosted Realtime. Verify its project reference, quota and billing plan, and leave
+  production project configuration, Git integration and keys alone. Provision
+  synthetic users by invitation only, use visibly synthetic art in the hosted
+  backend, and keep real private seed and production exports out. The Realtime
+  endpoint can accept anonymous test subscriptions. Only the global availability
+  bit and its revision may be available from the signal table.
+- In two foreground browser sessions, wait for Realtime subscription confirmation.
+  From a separate administrator session, set Hidden and measure timing from the
+  successful change. Record elapsed time to the broadcast and to dismissal and
+  removal of navigation, progress, showcase and private detail. Repeat with the
+  socket blocked to exercise the HTTP fallback, with an offline reconnection,
+  and across sign-out and an account switch. Use a separate anonymous subscriber
+  to check the broadcast shape and confirm private tables, definitions, reports and
+  artwork remain inaccessible. Record repeated test-run timings with the build,
+  test project, browser and network. Keep simulated and hosted results separate.
 
 1. Complete isolated testing and keep member incentives off through the 2026
    voting cutoff on 21 December at 00:00 UK time. Rating incentives could change
@@ -106,7 +149,9 @@ authorising a backfill.
 2. Verify the frozen Christmas contribution snapshot after the cutoff using
    approved operator checks. Keep its inputs, contribution values and standings
    private and let the authorised Christmas Eve reveal follow its existing route.
-3. Agree a maintenance window separately. Use the established
+3. After snapshot verification, agree a maintenance window separately. Keep it
+   clear of the authorised reveal and allow time for recovery checks before any
+   rollout. Use the established
    [encrypted recovery procedure](rating-privacy-release-runbook.md) for a fresh
    archive with the schema, grants, migration ledger, Auth and Storage.
    Re-read the off-site ciphertext and rehearse an isolated restore. The

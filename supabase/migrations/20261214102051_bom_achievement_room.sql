@@ -72,7 +72,8 @@ create table bom_achievements.settings (
   backfill_started_at timestamptz,
   backfill_cursor uuid,
   backfill_scanned boolean not null default false,
-  backfill_pending boolean not null default false
+  backfill_pending boolean not null default false,
+  report_cursor_secret text not null default encode(extensions.gen_random_bytes(32), 'hex')
 );
 insert into bom_achievements.settings default values;
 
@@ -204,8 +205,11 @@ begin
   where album.external_source = 'musicbrainz' and album.external_id = new.release_id::text
     and album.musicbrainz_release_id = new.release_id::text
     and album.musicbrainz_release_group_id ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+    and (new.release_group_id is null or lower(album.musicbrainz_release_group_id) = new.release_group_id::text)
     and album.is_deleted is not true
-    and album.created_at >= new.attempted_at
+    and album.created_at between new.attempted_at and new.completed_at
+    and exists (select from auth.users u join public.profiles p on p.id = u.id
+                where u.id = new.user_id and u.is_anonymous is not true)
   limit 1
   on conflict (user_id, release_group) do nothing;
   return null;
@@ -214,7 +218,7 @@ $$;
 
 create trigger bom_achievement_import
 after update of outcome on public.remote_album_import_attempts
-for each row when (new.outcome = 'succeeded' and old.outcome is distinct from new.outcome and new.completed_at is not null)
+for each row when (old.outcome = 'started' and new.outcome = 'succeeded' and new.completed_at is not null)
 execute function bom_achievements.capture_import();
 
 create function bom_achievements.member_id() returns uuid
@@ -344,7 +348,9 @@ as $$
     join public.albums a on a.external_source = 'musicbrainz' and a.external_id = i.release_id::text
       and a.musicbrainz_release_id = i.release_id::text
     where i.user_id = member and i.outcome = 'succeeded' and i.completed_at is not null
-      and a.musicbrainz_release_group_id ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' and a.created_at >= i.attempted_at
+      and a.musicbrainz_release_group_id ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+      and (i.release_group_id is null or lower(a.musicbrainz_release_group_id) = i.release_group_id::text)
+      and a.created_at between i.attempted_at and i.completed_at
       and (starts is null or i.completed_at >= starts) and (ends is null or i.completed_at < ends)
   ), candidate_albums as (
     select song.album_id from tracks t join public.songs song on song.canonical_song_id = t.recording
@@ -724,6 +730,47 @@ as $$
     'batchSize',least(100,greatest(1,batch_size)));
 $$;
 
+-- The trusted operator can still use UUID keyset pagination inside the private
+-- schema. The browser receives an expiring encrypted continuation only.
+create function bom_achievements.admin_eligibility_page(
+  actor uuid, continuation text, batch_size integer, only_key text, cursor_secret text
+) returns jsonb language plpgsql set search_path = ''
+as $$
+declare
+  claims jsonb;
+  after_id uuid;
+  page jsonb;
+  page_size integer := least(100,greatest(1,batch_size));
+begin
+  if continuation is not null then
+    if length(continuation) > 1024 or continuation !~ '^[0-9a-f]+$' then
+      raise exception 'Invalid eligibility cursor. Restart the report.' using errcode = '22023';
+    end if;
+    begin
+      claims := extensions.pgp_sym_decrypt(decode(continuation,'hex'),cursor_secret)::jsonb;
+    exception when data_exception or external_routine_invocation_exception then
+      raise exception 'Invalid eligibility cursor. Restart the report.' using errcode = '22023';
+    end;
+    if claims->>'actor' is distinct from actor::text
+      or claims->>'key' is distinct from only_key
+      or claims->>'pageSize' is distinct from page_size::text
+      or (claims->>'expires')::timestamptz <= statement_timestamp() then
+      raise exception 'Invalid eligibility cursor. Restart the report.' using errcode = '22023';
+    end if;
+    after_id := (claims->>'after')::uuid;
+  end if;
+
+  page := bom_achievements.eligibility_page(after_id,page_size,only_key);
+  if page->>'cursor' is null or (page->>'scanned')::integer < page_size then
+    return page || jsonb_build_object('cursor',null);
+  end if;
+  return page || jsonb_build_object('cursor',encode(extensions.pgp_sym_encrypt(jsonb_build_object(
+    'actor',actor,'after',page->>'cursor','key',only_key,'pageSize',page_size,
+    'expires',coalesce((claims->>'expires')::timestamptz,statement_timestamp() + interval '30 minutes')
+  )::text,cursor_secret,'cipher-algo=aes256'),'hex'));
+end;
+$$;
+
 create function public.bom_achievement_admin(p_action text, p_data jsonb default '{}'::jsonb)
 returns jsonb language plpgsql volatile security definer set search_path = ''
 as $$
@@ -763,7 +810,8 @@ begin
   end if;
 
   if p_action = 'report' then
-    return bom_achievements.eligibility_page((p_data->>'cursor')::uuid,coalesce((p_data->>'limit')::integer,12),input_key);
+    return bom_achievements.admin_eligibility_page(actor,p_data->>'cursor',
+      coalesce((p_data->>'limit')::integer,12),input_key,current_settings.report_cursor_secret);
   end if;
 
   if p_action in ('rollout','recalculate','revoke') then
