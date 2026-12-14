@@ -17,8 +17,14 @@ were Live. Bond was Hidden. Use the actual production feature state at release.
 
 ## Evidence and deletion policy
 
-- An album is a live catalogue album ID. A track uses its verified canonical
-  recording when available and the live occurrence otherwise. Count each once.
+- Album ratings count once per live catalogue album ID. A legacy text-only
+  rating qualifies when the trimmed, case-insensitive artist and title match
+  exactly one catalogue row and that row is live. The earliest retained timestamp
+  for the resolved album contributes to dated milestones. Canonical duplicates
+  share that identity, and the source rating rows are never updated. Report
+  missing, ambiguous and inactive matches separately from eligible records.
+- A track uses its verified canonical recording when available and the live
+  occurrence otherwise. Count each once.
   A historical chart-entry-only rating counts toward Top of the Pops, where a
   trustworthy distinct recording key or exact chart identity is available.
   It does not add a second general track rating.
@@ -45,17 +51,22 @@ were Live. Bond was Hidden. Use the actual production feature state at release.
   preserves attributed release-group successes after launch. Do not extrapolate
   from missing attempts. The launch inventory marks both import awards for review.
 - The Tastemaker uses the existing explicit public top-albums opt-in with 10
-  eligible ratings. Current publication is historical evidence only while it is
+  catalogue-linked ratings eligible for the public Top 10. Current publication is historical evidence only while it is
   still opted in. No older publication date is inferred.
 - Game evidence is completed, server-scored Daily Challenge attempts. Browser
   games, guest plays and admin previews do not count. Music Genius means every
   question correct. Verify an intended public game launch before publishing.
-- The Christmas rating edition counts the verified 100 canonical recordings and
-  uses the 2026 Christmas season with a London cutoff. Vote participation reads
-  only existence for the approved year and respects the source feature gate.
-  No changes to voting tables, RPCs, cutoff jobs, tie-break logic or reveal.
-  A source feature can hide an edition until it is released. Private manifests
-  hold the verified identities for special collections.
+- Christmas track awards use the exact edition's private manifest and that
+  year's December in London, even if the configured window is wider. A vote
+  award requires the same year's annual approval, same year's vote and timestamp
+  inside the official voting window as well as any narrower achievement window.
+  Source feature visibility also applies. An archived source can supply award
+  evidence if the matching year was approved. Voting, the cutoff job, tie-break
+  and reveal keep their existing code.
+- Album completion criteria stay in Admin Preview while verified track-list
+  completeness and recording matches are pending. One definition requires an
+  album rating and all its eligible track ratings. The other requires all tracks
+  across ten albums. Both accept any rating score.
 - Track-list completeness, country and genre coverage, and publisher approval
   determine which criteria can be used for live awards. The private inventory
   records individual eligibility decisions. Referral criteria await a future system.
@@ -64,11 +75,14 @@ were Live. Bond was Hidden. Use the actual production feature state at release.
 
 - [Supabase Data API security](https://supabase.com/docs/guides/api/securing-your-api)
 - [Supabase database functions](https://supabase.com/docs/guides/database/functions)
+- [Supabase Realtime Postgres Changes](https://supabase.com/docs/guides/realtime/postgres-changes)
 
 ## Staging and eventual release
 
-The migration creates an unexposed schema and 3 public RPCs. The settings row
-starts Hidden. The repository is public, so load the separate private seed with
+The migration creates an unexposed schema, three public RPCs and one read-only,
+RLS-protected public signal carrying only member availability and its revision.
+The signal uses the existing Supabase Realtime publication where available.
+The settings row starts Hidden. The repository is public, so load the separate private seed with
 a trusted database connection. The seed contains edition manifests, names and
 artwork. It is idempotent and does not award achievements. Keep all snapshots
 and screenshots containing unreleased or secret trophies out of the repository.
@@ -86,25 +100,34 @@ counts only to verified administrators. Keep the aggregate production
 forecast private and rerun the report against the approved snapshot before
 authorising a backfill.
 
-After explicit release approval, follow the protected-main procedure and keep
-automatic production deployment disabled. Confirm the approved build hash, the
-current Christmas controls, and the recovery evidence before any operation.
-Although the latest verified production recovery material covers the December
-Christmas change, obtain a fresh verified archive and repeat the restore rehearsal
-before eventual release because member ratings, reviews, votes and account data
-will have changed. Use the encrypted, off-site, no-new-cost procedure defined in
-the [rating safety and recovery runbook](rating-privacy-release-runbook.md).
-Capture the schema, grants, migration ledger and installed feature flags together
-with the normal database, Auth and Storage assets.
-
-Stage the additive migration and private seed with the Trophy Room Hidden.
-Confirm guest, member, cross-member and administrator access on the target, then
-hand the read-only eligibility report to the owner. Activate the Trophy Room
-only after separate approval of the report and backfill. Activation schedules a
-bounded scan with a persisted UUID cursor. Check aggregate award counts against
-the report and reconcile legitimate activity since the snapshot. Retrospective
-notices are bundled. Repeating recalculation preserves the award ledger's
-unique member/definition key and does not resend claimed notifications.
+1. Complete isolated testing and keep member incentives off through the 2026
+   voting cutoff on 21 December at 00:00 UK time. Rating incentives could change
+   the contribution tie-break, which uses qualifying ratings at the cutoff.
+2. Verify the frozen Christmas contribution snapshot after the cutoff using
+   approved operator checks. Keep its inputs, contribution values and standings
+   private and let the authorised Christmas Eve reveal follow its existing route.
+3. Agree a maintenance window separately. Use the established
+   [encrypted recovery procedure](rating-privacy-release-runbook.md) for a fresh
+   archive with the schema, grants, migration ledger, Auth and Storage.
+   Re-read the off-site ciphertext and rehearse an isolated restore. The
+   December 13 restore is development evidence. A fresh release archive requires
+   the approved production write freeze.
+4. After separate approval, verify protected-main checks and the build hash,
+   apply the additive migration, and load the revised private seed with the room
+   Hidden. Check the manifest counts, zero awards, RLS and the public build.
+   Keep automatic production deployment disabled and preserve the existing
+   Christmas jobs. Deploy the approved build and switch to Admin Preview only
+   under explicit approval. Admin definition previews stay available to admins.
+   Guest and member-facing surfaces and the award worker stay off.
+5. After the authorised Christmas Eve reveal, consider member activation.
+   Boxing Day, 26 December 2026, is provisional. Reconcile the private forecast
+   from the approved baseline and obtain separate approval before going Live
+   or starting retrospective awards.
+6. Confirm that the backfill is complete, the retry queue is empty, and every
+   expected member-and-achievement pair exists exactly once. Investigate
+   differences between the forecast, the ledger and contributions received
+   since the snapshot. Retrospective notices are bundled. Recalculation
+   preserves the unique award key and previously claimed notifications.
 
 ## Processing and rollback
 
@@ -113,16 +136,30 @@ Sign-in, opening the room and a debounced follow-up after a rating or review can
 request a refresh for the signed-in member. The server throttles scans to one
 per 90 seconds per member and serialises each member's award processing with
 a transaction advisory lock. The independent cron job processes up to 12
-members per minute and periodically revisits cached accounts (four hours is the
-minimum background refresh interval, with catch-up determined by load). It
+accounts each minute. It saves its UUID cursor and persists contended accounts
+with a retry time. A rollback leaves both the page and award ledger eligible for
+the next worker run. Completion requires a finished scan, an empty retry queue
+and reconciliation of the registered cohort against the run start. The worker
+also revisits eligible accounts outside the initial pass. Four hours is the
+minimum background refresh interval for cached accounts, with catch-up
+determined by load. It
 uses the existing member and catalogue indexes. The import completion trigger
 adds one idempotent event after a verified new catalogue insert, using the
 existing exact release index. The new job has its own 12-second statement
 timeout. No special-event tables are altered.
 
-If the release needs containment, use Achievement Management to set the room
-Hidden. This stops award processing and removes member views and public
-showcases. Previous unlocks and consents stay in the private ledger. If needed,
+If the release needs containment, set the room Hidden in Achievement Management.
+Member APIs and public showcases enforce that state when the change commits.
+Foreground clients clear loaded achievements, dismiss celebrations, hide
+navigation and return an open Trophy Room to Discover on the Realtime update.
+If a signal is missed, the client rechecks the single status row every 25
+seconds while in use and gives each request at most five seconds. The expected
+fallback bound for a connected foreground tab with a runnable event loop is
+30 seconds. Backgrounded and offline pages clear their achievement content and
+must revalidate before showing it again. Validate the cutoff on a retained tab,
+a second client and an offline client during rollback checks.
+
+Previous unlocks and consents stay in the private ledger. If needed,
 pause the named `bom-achievement-batch` job and roll the static site back to the
 previous approved Pages deployment. Leave the additive schema and awards
 in place for a reviewed forward fix. If the import attribution trigger is the

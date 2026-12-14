@@ -24,9 +24,16 @@
   let timer;
   let roomUpdate = 0;
   let latestRefresh = 0;
-  let initialRequest;
   let pendingSummary;
   let available = false;
+  let contentGeneration = 0;
+  let visibilityRevision = -1;
+  let visibilityChannel;
+  let visibilityRequest;
+  let visibilityTimer;
+  let visibilityExpiresAt = 0;
+  let showcase;
+  let suspendedRoom = false;
   let showNotices = false;
   let pendingNotices = [];
   let roomData;
@@ -57,28 +64,19 @@
 
   function reset(next = "") {
     generation += 1;
-    roomUpdate += 1;
     session = next;
-    available = false;
-    showNotices = false;
-    pendingNotices = [];
-    roomData = null;
+    stopVisibilityWatch();
+    visibilityRevision = -1;
+    clearShowcase();
+    clearMemberContent();
     adminData = null;
-    initialRequest = null;
-    pendingSummary = null;
     latestRefresh = 0;
-    filters = { ...initialFilters };
-    clearTimeout(timer);
-    for (const dialog of [detail,celebration]) {
-      if (dialog.open) dialog.close();
-      dialog.replaceChildren();
-    }
-    room.replaceChildren();
-    teaser.replaceChildren();
-    teaser.hidden = true;
+    if (detail.open) detail.close();
+    detail.replaceChildren();
+    delete detail.dataset.key;
+    delete detail.dataset.preview;
     admin.open = false;
     admin.querySelector("[data-trophy-admin-body]").replaceChildren();
-    refreshEntryPoints();
   }
 
   async function rpc(name, action, data = {}) {
@@ -89,7 +87,13 @@
     return result.data;
   }
 
-  const member = (action,data) => rpc("bom_achievement_member",action,data);
+  async function member(action, data) {
+    const snapshot = contentGeneration;
+    const result = await rpc("bom_achievement_member", action, data);
+    if (snapshot !== contentGeneration) throw new DOMException("Trophy Room availability changed", "AbortError");
+    if (result?.available === false) clearMemberContent();
+    return result;
+  }
   const manage = (action,data) => rpc("bom_achievement_admin",action,data);
   const aborted = error => error?.name === "AbortError";
 
@@ -97,14 +101,137 @@
     for (const entry of document.querySelectorAll("[data-bom-trophy-entry]")) entry.hidden = !available;
   }
 
-  function setAvailability(state) {
-    available = state === true;
+  function clearMemberContent({ keepRoom = false } = {}) {
+    const wasAvailable = available;
+    available = false;
+    contentGeneration += 1;
+    roomUpdate += 1;
+    pendingSummary = null;
+    roomData = null;
+    pendingNotices = [];
+    showNotices = false;
+    filters = { ...initialFilters };
+    clearTimeout(timer);
+    teaser.hidden = true;
+    teaser.replaceChildren();
+    room.replaceChildren();
+    if (detail.dataset.preview !== "true") {
+      if (detail.open) detail.close();
+      detail.replaceChildren();
+      delete detail.dataset.key;
+    }
+    if (celebration.open) celebration.close();
+    celebration.replaceChildren();
+    clearShowcaseMarkup();
+    if (wasAvailable) window.dispatchEvent(new Event("bom:trophy-availability"));
     refreshEntryPoints();
-    if (!available) {
-      teaser.hidden = true;
-      teaser.replaceChildren();
-      pendingNotices = [];
-      showNotices = false;
+    if (!keepRoom) {
+      suspendedRoom = false;
+      options?.closeRoom?.();
+    }
+  }
+
+  function validVisibility(row) {
+    return typeof row?.available === "boolean" && Number.isSafeInteger(row.revision) && row.revision >= 0;
+  }
+
+  function applyVisibility(row) {
+    const changed = row.revision !== visibilityRevision;
+    visibilityRevision = row.revision;
+    if (!row.available) {
+      if (available || suspendedRoom) clearMemberContent();
+      return;
+    }
+    if (document.hidden || navigator.onLine === false) return;
+    if (available && changed) clearMemberContent();
+    if (available) return;
+    available = true;
+    window.dispatchEvent(new Event("bom:trophy-availability"));
+    refreshEntryPoints();
+    if (suspendedRoom && options.isRoomOpen?.()) void loadRoom();
+    suspendedRoom = false;
+    if (session) void refreshSummary();
+    if (showcase) void renderShowcase(showcase);
+  }
+
+  function cancelVisibilityRequest() {
+    visibilityRequest?.abort();
+    visibilityRequest = null;
+  }
+
+  function stopVisibilityCheck() {
+    clearInterval(visibilityTimer);
+    visibilityTimer = null;
+    cancelVisibilityRequest();
+    visibilityExpiresAt = 0;
+  }
+
+  function stopVisibilityWatch() {
+    stopVisibilityCheck();
+    if (visibilityChannel) {
+      const channel = visibilityChannel;
+      visibilityChannel = null;
+      void options.client.removeChannel(channel);
+    }
+  }
+
+  async function checkVisibility() {
+    if (!options || (!session && !showcase) || document.hidden || navigator.onLine === false || visibilityRequest) return;
+    if (available && Date.now() >= visibilityExpiresAt) {
+      suspendedRoom = options.isRoomOpen?.() === true;
+      clearMemberContent({ keepRoom: suspendedRoom });
+    }
+    const controller = new AbortController();
+    const snapshot = contentGeneration;
+    visibilityRequest = controller;
+    const deadline = window.setTimeout(() => {
+      if (visibilityRequest !== controller) return;
+      controller.abort();
+      visibilityRequest = null;
+      if (available || suspendedRoom) clearMemberContent();
+    }, 5000);
+    try {
+      const { data, error } = await options.client.from("bom_achievement_visibility")
+        .select("available,revision").abortSignal(controller.signal).maybeSingle();
+      if (controller.signal.aborted || visibilityRequest !== controller || snapshot !== contentGeneration) return;
+      if (error || !validVisibility(data)) {
+        if (available || suspendedRoom) clearMemberContent();
+      } else if (data.revision >= visibilityRevision) {
+        visibilityExpiresAt = Date.now() + 30000;
+        applyVisibility(data);
+      }
+    } catch {
+      if (visibilityRequest === controller && (available || suspendedRoom)) clearMemberContent();
+    } finally {
+      clearTimeout(deadline);
+      if (visibilityRequest === controller) visibilityRequest = null;
+    }
+  }
+
+  function watchVisibility() {
+    if (!options || (!session && !showcase) || document.hidden || navigator.onLine === false) return;
+    if (!visibilityChannel && typeof options.client.channel === "function") {
+      const channel = options.client.channel(`bom-achievement-visibility-${generation}`);
+      visibilityChannel = channel;
+      channel.on("postgres_changes", { event: "UPDATE", schema: "public", table: "bom_achievement_visibility" }, ({ new: row }) => {
+        if (visibilityChannel !== channel || !validVisibility(row) || row.revision < visibilityRevision) return;
+        // Hide on the committed push, then revalidate before permitting access again.
+        if (row?.available === false) applyVisibility(row);
+        cancelVisibilityRequest();
+        void checkVisibility();
+      }).subscribe(status => {
+        if (status === "SUBSCRIBED" && visibilityChannel === channel) void checkVisibility();
+      });
+    }
+    if (!visibilityTimer) visibilityTimer = window.setInterval(checkVisibility, 25000);
+    void checkVisibility();
+  }
+
+  function suspendVisibility() {
+    stopVisibilityCheck();
+    if (available) {
+      suspendedRoom = options.isRoomOpen?.() === true;
+      clearMemberContent({ keepRoom: suspendedRoom });
     }
   }
 
@@ -116,28 +243,23 @@
   }
 
   async function refreshSummary() {
-    if (!session || pendingSummary) return pendingSummary;
-    const snapshot = generation;
+    if (!session || !available || pendingSummary) return pendingSummary;
+    const snapshot = contentGeneration;
     latestRefresh = Date.now();
     pendingSummary = member("summary").then(summary => {
-      setAvailability(summary.available);
+      if (!summary.available) return;
       setTeaser(summary.next);
       showNotices = available;
       showWhenIdle();
     }).catch(() => {}).finally(() => {
-      if (snapshot === generation) pendingSummary = null;
+      if (snapshot === contentGeneration) pendingSummary = null;
     });
     return pendingSummary;
   }
 
   function sync(userId) {
     if (userId !== session) reset(userId);
-    if (session && !initialRequest) {
-      const snapshot = generation;
-      initialRequest = window.setTimeout(() => {
-        if (snapshot === generation) void refreshSummary();
-      }, 1200);
-    }
+    watchVisibility();
   }
 
   function activity() {
@@ -247,11 +369,7 @@
     try {
       const response = await member("room");
       if (draw !== roomUpdate) return;
-      setAvailability(response.available);
-      if (!available) {
-        room.innerHTML = '<h1>My Trophy Room</h1><p role="status">The Trophy Room is currently unavailable.</p>';
-        return;
-      }
+      if (!available || !response.available) return;
       roomData = response;
       renderRoom({ focus: "h1" });
       showNotices = true;
@@ -287,6 +405,7 @@
       </div><p class="bom-trophy-muted">Only the achievement name and artwork appear on your public profile.</p>` : ""}
       <p data-trophy-message role="status"></p>`;
     detail.dataset.key = item.key;
+    detail.dataset.preview = String(preview);
     if (!detail.open) detail.showModal();
     detail.querySelector(focus || "[data-trophy-dismiss]")?.focus();
   }
@@ -310,11 +429,32 @@
     celebration.querySelector("[data-trophy-open]")?.focus();
   }
 
-  async function addShowcase(profileId, destination) {
+  function clearShowcaseMarkup() {
+    if (!showcase) return;
+    showcase.destination.replaceChildren();
+    showcase.destination.hidden = true;
+  }
+
+  function clearShowcase() {
+    clearShowcaseMarkup();
+    showcase = null;
+    if (!session) stopVisibilityWatch();
+  }
+
+  function addShowcase(profileId, destination) {
     if (!destination) return;
-    const snapshot = generation;
+    clearShowcaseMarkup();
+    showcase = { profileId, destination };
+    if (available) void renderShowcase(showcase);
+    watchVisibility();
+  }
+
+  async function renderShowcase(target) {
+    const { profileId, destination } = target;
+    const snapshot = contentGeneration;
     const result = await Promise.resolve(options.client.rpc("get_bom_achievement_showcase", { p_profile_id: profileId })).catch(() => null);
-    if (snapshot !== generation || !destination.isConnected || result?.error || !result?.data?.length) return;
+    if (snapshot !== contentGeneration || !available || target !== showcase || !destination.isConnected ||
+        result?.error || !result?.data?.length) return;
     destination.innerHTML = '<h3>Achievement showcase</h3><div class="bom-trophy-showcase-items">' + result.data.map(item =>
       `<div>${artwork(item)}<strong>${escape(item.name)}</strong></div>`).join("") + "</div>";
     destination.hidden = false;
@@ -333,7 +473,15 @@
     }
   }
 
-  document.addEventListener("visibilitychange", showWhenIdle);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) suspendVisibility();
+    else watchVisibility();
+  });
+  window.addEventListener("pagehide", suspendVisibility);
+  window.addEventListener("pageshow", watchVisibility);
+  window.addEventListener("focus", watchVisibility);
+  window.addEventListener("offline", suspendVisibility);
+  window.addEventListener("online", watchVisibility);
   document.addEventListener("click", event => {
     if (event.target.closest("[data-trophy-open]")) {
       event.preventDefault();
@@ -558,6 +706,11 @@
         payload.confirm = operationName;
         payload.reportReviewed = Boolean(payload.reportReviewed);
         await manage(operationName,payload);
+        if (operationName === "rollout") {
+          if (payload.state === "hidden" || payload.state === "admin_preview") clearMemberContent();
+          cancelVisibilityRequest();
+          void checkVisibility();
+        }
       } else {
         const existing = adminData.items.find(item => item.key === payload.key);
         const get = key => payload[key] ?? existing?.[key];
@@ -587,7 +740,6 @@
       await loadAdmin();
       const notice = adminBody.querySelector("[data-trophy-admin-status]");
       if (notice) notice.textContent = operationName === "recalculate" ? "Recalculation queued." : "Saved.";
-      if (operationName === "rollout") void refreshSummary();
     } catch (error) {
       if (!aborted(error)) status.textContent = error.message;
     } finally {
@@ -596,7 +748,7 @@
   });
 
   window.BOMAchievements = Object.freeze({
-    configure, reset, sync, activity, openRoom, addShowcase, showWhenIdle,
+    configure, reset, sync, activity, openRoom, addShowcase, clearShowcase, showWhenIdle,
     isAvailable: () => available
   });
 })();

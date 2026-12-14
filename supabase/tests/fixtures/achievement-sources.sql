@@ -21,14 +21,14 @@ $$;
 create table public.albums (
   id bigint primary key, artist text not null, release_date date, original_release_date date, is_deleted boolean default false,
   musicbrainz_release_id text, musicbrainz_release_group_id text, created_at timestamptz default now(),
-  external_source text, external_id text, unique (external_source,external_id));
+  external_source text, external_id text, title text not null default 'Fixture album', unique (external_source,external_id));
 create table public.canonical_recordings (id uuid primary key, artist text not null);
 create table public.songs (id bigint primary key, canonical_song_id uuid,
   artist text not null, album_id bigint references public.albums, is_deleted boolean default false);
 create index fixture_album_songs on public.songs(album_id);
 create index fixture_canonical_songs on public.songs(canonical_song_id);
-create table public.ratings (user_id uuid not null, album_id bigint not null references public.albums,
-  rating numeric not null, created_at timestamptz not null, primary key (user_id,album_id));
+create table public.ratings (user_id uuid not null, album_id bigint references public.albums,
+  rating numeric not null, created_at timestamptz not null, artist_name text, album_title text, unique (user_id,album_id));
 create table public.song_ratings (id bigint generated always as identity primary key, user_id uuid not null,
   song_id bigint references public.songs, canonical_song_id uuid, rating numeric not null, created_at timestamptz default now(),
   unique(user_id,song_id), unique(user_id,canonical_song_id));
@@ -51,6 +51,12 @@ create table public.christmas_number_one_years (year smallint primary key, votin
   contribution_snapshot jsonb, result_snapshot jsonb);
 create table public.christmas_number_one_votes (year smallint, user_id uuid, canonical_recording_id uuid,
   created_at timestamptz not null, primary key (year,user_id));
+create function private.christmas_number_one_schedule(p_year smallint) returns jsonb
+language sql immutable as $$
+  select jsonb_build_object(
+    'opensAt', make_timestamptz(p_year, 12, 1, 0, 0, 0, 'Europe/London'),
+    'closesAt', make_timestamptz(p_year, 12, 21, 0, 0, 0, 'Europe/London'))
+$$;
 alter table public.christmas_number_one_votes enable row level security;
 alter table public.christmas_number_one_years enable row level security;
 revoke all on public.christmas_number_one_votes, public.christmas_number_one_years from public, anon, authenticated;

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
 import test from "node:test";
 
 const require = createRequire(process.env.CATALOGUE_TEST_PACKAGE || import.meta.url);
@@ -118,7 +122,7 @@ test("eligibility uses canonical identity, trustworthy dates and distinct eviden
   const progress = await one(db,"select bom_achievements.metrics($1,null,null,true)",[member]);
   assert.deepEqual(Object.fromEntries(Object.keys(progress).filter(k => k !== "member_years").map(k => [k,progress[k]])),{
     albums:3, tracks:2, ratings:5, reviews:1, decades:2, artists:2, artist_albums:2, completed_albums:2,
-    perfect_album:1, active_days:3, active_months:3, founding:1, top_ten:0, games:2, perfect_game:1,
+    complete_rated_album:2, active_days:3, active_months:3, founding:1, top_ten:0, games:2, perfect_game:1,
     number_ones:2, imports:0, pre_1960:1, both_centuries:2
   });
   assert.ok(progress.member_years >= 1);
@@ -274,4 +278,188 @@ test("repeated backfill pages preserve eligible awards, and room archival still 
   assert.equal((await self(db,"withdraw_showcase")).saved,true);
   await asRole(db,null,"anon");
   assert.deepEqual(await one(db,"select public.get_bom_achievement_showcase($1)",[member]),[]);
+});
+
+test("global visibility only publishes member availability with a monotonic revision", async t => {
+  const db = await setup(t);
+  const status = () => one(db,"select to_jsonb(v) - 'singleton' from public.bom_achievement_visibility v");
+  await asRole(db,null,"anon");
+  assert.deepEqual(await status(),{available:false,revision:0});
+  await assert.rejects(db.exec("update public.bom_achievement_visibility set available=true"),{code:"42501"});
+  await asRole(db,admin);
+  const rollout = state => manage(db,"rollout",{confirm:"rollout",state,reason:"Synthetic visibility change",reportReviewed:true});
+  await rollout("admin_preview");
+  assert.deepEqual(await status(),{available:false,revision:0});
+  await rollout("live");
+  assert.deepEqual(await status(),{available:true,revision:1});
+  await rollout("archived");
+  assert.deepEqual(await status(),{available:true,revision:2});
+  await rollout("hidden");
+  assert.deepEqual(await status(),{available:false,revision:3});
+  await asRole(db,member);
+  assert.deepEqual(await self(db,"room"),{available:false});
+  assert.deepEqual(await self(db,"notices"),{available:false});
+});
+
+test("annual awards require approval, the exact vote year and the official event window", async t => {
+  const db = await setup(t);
+  const votes = year => one(db,"select bom_achievements.edition_value($1,'christmas_vote',$2::smallint,null,null)",[member,year]);
+  const visible = year => one(db,"select bom_achievements.allowed_source('christmas-number-one',$1::smallint)",[year]);
+  for (const year of [2021,2022,2023,2099]) {
+    await definition(db,`vote-${year}`,"christmas_vote",1,{year});
+  }
+  await db.exec(`
+    insert into feature_settings values ('christmas-number-one','live'),('christmas-top-100','live');
+    insert into christmas_number_one_years values
+      (2021,'2021-11-30',null,null),(2022,null,null,null),(2023,'2023-11-30',null,null),(2099,'2099-11-30',null,null);
+    insert into christmas_number_one_votes values
+      (2021,'${member}','${rec}','2021-12-01'),
+      (2022,'${member}','${rec}','2022-12-20 23:59:59Z'),
+      (2023,'${member}','${rec}','2023-12-21T00:00Z');
+    update bom_achievements.settings set state='live', launched_at=now();
+  `);
+  assert.equal(await visible(2021),true);
+  assert.equal(await visible(2022),false);
+  assert.equal(await visible(2099),false);
+  assert.equal(await visible(2020),false);
+  assert.deepEqual(await Promise.all([votes(2021),votes(2022),votes(2023)]),[1,0,0]);
+  await db.exec(`
+    update christmas_number_one_years set voting_approved_at='2022-11-30' where year=2022;
+    update feature_settings set state='archived' where feature_key='christmas-number-one';
+  `);
+  assert.equal(await visible(2022),true);
+  assert.equal(await votes(2022),1);
+  assert.equal(await one(db,"select bom_achievements.edition_value($1,'christmas_vote',2022::smallint,'2022-12-01','2022-12-15')",[member]),0);
+  await one(db,"select bom_achievements.refresh($1,true)",[member]);
+  await asRole(db,member);
+  const room = await self(db,"room");
+  assert.deepEqual(room.items.filter(item=>item.unlockedAt).map(item=>item.key),["vote-2021","vote-2022"]);
+  await db.exec(`reset role;
+    insert into bom_achievements.track_sets values ('christmas_tracks',2021,'${rec}'),('christmas_tracks',2022,'${rec}');
+    insert into song_ratings (user_id,canonical_song_id,rating,created_at) values ('${member}','${rec}',8,'2022-01-01T00:00Z');
+  `);
+  const tracks = year => one(db,"select bom_achievements.edition_value($1,'christmas_tracks',$2::smallint,'2021-01-01','2023-01-01')",[member,year]);
+  assert.deepEqual(await Promise.all([tracks(2021),tracks(2022)]),[0,0]);
+  await db.exec("update song_ratings set created_at='2021-12-31T23:59:59Z'");
+  assert.deepEqual(await Promise.all([tracks(2021),tracks(2022)]),[1,0]);
+});
+
+test("legacy album identities match once, preserve dated evidence, and reject ambiguous matches", async t => {
+  const db = await setup(t);
+  await db.exec(`
+    insert into albums (id,artist,title,original_release_date,is_deleted) values
+      (1,'An Artist','First LP','1973-01-01',false),(2,'An Artist','Second LP','1983-01-01',false),
+      (3,'An Artist','Third LP','1993-01-01',false),(4,'an artist','third lp','1994-01-01',true),
+      (5,'An Artist','Retired Album','2003-01-01',true);
+    insert into ratings values
+      ('${member}',null,0,'2024-01-01',' an ARTIST ',' first LP '),
+      ('${member}',null,2,'2024-02-01','An Artist','Second LP'),
+      ('${member}',2,8,'2024-04-01',null,null),
+      ('${member}',null,7,'2024-06-01','An Artist','Third LP'),
+      ('${member}',null,6,'2024-07-01','An Artist','Missing LP'),
+      ('${member}',null,5,'2024-08-01','An Artist','Retired Album'),
+      ('${other}',null,0,'2024-01-01','An Artist','First LP');
+  `);
+  const evidence = "select jsonb_agg(to_jsonb(r) order by r.user_id,r.created_at) from public.ratings r";
+  const before = await one(db,evidence);
+  const current = await one(db,"select bom_achievements.metrics($1,null,null,false)",[member]);
+  assert.deepEqual([current.albums,current.ratings,current.active_days,current.decades],[2,2,2,2]);
+  const late = await one(db,"select bom_achievements.metrics($1,'2024-04-01',null,false)",[member]);
+  assert.equal(late.ratings,0);
+  assert.equal((await one(db,"select bom_achievements.metrics($1,null,null,false)",[other])).albums,1);
+  assert.deepEqual(await one(db,evidence),before);
+  await db.exec(`
+    update profiles set public_top_albums_enabled=true where id='${member}';
+    insert into albums (id,artist,title) select i,'Fixture',i::text from generate_series(10,17) i;
+    insert into ratings (user_id,album_id,rating,created_at)
+      select '${member}',i,5,'2024-04-01' from generate_series(10,17) i;
+  `);
+  const tenIncludingLegacy = await one(db,"select bom_achievements.metrics($1,null,null,false)",[member]);
+  assert.equal(tenIncludingLegacy.albums,10);
+  assert.equal(tenIncludingLegacy.top_ten,0);
+  await db.exec(`insert into ratings values ('${member}',1,5,'2024-04-01');`);
+  assert.equal((await one(db,"select bom_achievements.metrics($1,null,null,false)",[member])).top_ten,1);
+});
+
+test("the single-album criterion requires the album and every track at any score", async t => {
+  const db = await setup(t);
+  await definition(db,"fixture-connoisseur","complete_rated_album",1,{state:"admin_preview",secret:true});
+  await definition(db,"fixture-completionist","completed_albums",10,{state:"admin_preview"});
+  await db.exec(`
+    insert into albums (id,artist) values (1,'Act'),(2,'Act');
+    insert into songs (id,artist,album_id) values (1,'Act',1),(2,'Act',1),(3,'Act',2);
+    insert into ratings values ('${member}',1,0,'2024-01-01');
+    insert into song_ratings (user_id,song_id,rating) values ('${member}',1,3),('${member}',3,10);
+  `);
+  const report = () => one(db,"select jsonb_object_agg(key,value) from bom_achievements.evaluate($1,true)",[member]);
+  assert.equal((await report())["fixture-connoisseur"],0);
+  await db.exec(`insert into song_ratings (user_id,song_id,rating) values ('${member}',2,7);`);
+  const complete = await report();
+  assert.equal(complete["fixture-connoisseur"],1);
+  assert.equal(complete["fixture-completionist"],2);
+  await asRole(db,admin);
+  await manage(db,"rollout",{confirm:"rollout",state:"live",reason:"Synthetic eligibility reviewed",reportReviewed:true});
+  await asRole(db,member);
+  assert.deepEqual((await self(db,"room")).items,[]);
+});
+
+function nativePostgresBin() {
+  try {
+    const bin = execFileSync("pg_config",["--bindir"],{encoding:"utf8"}).trim();
+    return existsSync(join(bin,"initdb")) ? bin : null;
+  } catch {
+    return null;
+  }
+}
+
+const postgresBin = nativePostgresBin();
+test("native backfill checkpoints a locked account, retries after interruption and awards only once", {
+  skip: !postgresBin && !process.env.GITHUB_ACTIONS ? "native PostgreSQL is unavailable" : false,
+  timeout: 30000
+}, async t => {
+  assert.ok(postgresBin,"native PostgreSQL is required for the CI backfill test");
+  const scratch = mkdtempSync(join(tmpdir(),"bom-achievement-pg-"));
+  const data = join(scratch,"data");
+  const args = ["-XqAt","-h",scratch,"-U","postgres","-d","postgres","-v","ON_ERROR_STOP=1"];
+  const pg = (name,flags,input) => execFileSync(join(postgresBin,name),flags,{input,encoding:"utf8"});
+  let holder;
+  t.after(() => {
+    holder?.stdin.destroy();
+    holder?.kill();
+    if (existsSync(join(data,"postmaster.pid"))) pg("pg_ctl",["-D",data,"-m","immediate","-w","stop"]);
+    rmSync(scratch,{recursive:true,force:true});
+  });
+  pg("initdb",["-A","trust","--no-locale","-U","postgres","-D",data]);
+  pg("pg_ctl",["-D",data,"-l",join(scratch,"pg.log"),"-o",`-h '' -k '${scratch}' -c wal_level=logical`,"-w","start"]);
+  const sql = input => pg("psql",args,input).trim();
+  sql(`${sources}\ncreate publication supabase_realtime;\n${migration}
+    insert into auth.users values ('${member}','2020-01-01',false),('${other}','2020-01-01',false);
+    insert into profiles (id,is_founding_member) values ('${member}',true),('${other}',true);
+    insert into bom_achievements.definitions
+      (key,collection,criterion,name,description,requirement,threshold,position,state,edition,artwork_mime,artwork)
+    values ('fixture-founders','music','founding','Title','Description','Requirement',1,1,'live','permanent','image/png','${png}');
+    update bom_achievements.settings set state='live',launched_at=now(),backfill_started_at=now(),backfill_pending=true;
+  `);
+  assert.equal(sql("select tablename from pg_publication_tables where pubname='supabase_realtime';"),"bom_achievement_visibility");
+  holder = spawn(join(postgresBin,"psql"),args,{stdio:["pipe","pipe","pipe"]});
+  const finished = new Promise(resolve => holder.once("close",resolve));
+  await new Promise((resolve,reject) => {
+    createInterface({input:holder.stdout}).on("line",line => { if (line === "member-lock-held") resolve(); });
+    holder.once("error",reject);
+    holder.once("exit",code=>reject(new Error(`Fixture lock session exited early (${code})`)));
+    holder.stdin.write(`begin; select pg_advisory_xact_lock(hashtextextended('bom-achievements:${member}',0));\n\\echo member-lock-held\n`);
+  });
+  assert.equal(sql("select bom_achievements.run_batch(4);"),"2");
+  assert.equal(sql("select backfill_pending and backfill_scanned from bom_achievements.settings;"),"t");
+  assert.equal(sql("select user_id from bom_achievements.backfill_retry;"),member);
+  assert.equal(sql("select user_id from bom_achievements.awards;"),other);
+  holder.stdin.end("rollback;\n");
+  assert.equal(await finished,0);
+  sql("update bom_achievements.backfill_retry set retry_at=clock_timestamp();");
+  assert.equal(sql("select bom_achievements.run_batch(4);"),"1");
+  assert.equal(sql("select backfill_pending from bom_achievements.settings;"),"f");
+  assert.equal(sql("select count(*) from bom_achievements.backfill_retry;"),"0");
+  assert.equal(sql("select count(*) from bom_achievements.awards;"),"2");
+  sql("select bom_achievements.run_batch(4);");
+  assert.equal(sql("select count(*) from bom_achievements.awards where retrospective;"),"2");
 });

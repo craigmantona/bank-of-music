@@ -2772,6 +2772,7 @@ async function showUserProfile() {
 function hideUserProfile() { 
 
  if (!profileModal) return;
+ window.BOMAchievements?.clearShowcase?.();
 
  profileModal.classList.add("hidden");
 
@@ -20502,6 +20503,13 @@ earlyAccessAdmin?.addEventListener("submit", async event => {
 
 window.BOMAchievements?.configure({
   client: supabaseClient,
+  isRoomOpen: () => currentSectionId === "bomTrophyRoom",
+  closeRoom: () => {
+    if (currentSectionId === "bomTrophyRoom") {
+      showOnlySection("recommendationsSection");
+      window.scrollTo(0,0);
+    }
+  },
   openRoom: () => {
     hideUserProfile();
     showOnlySection("bomTrophyRoom");

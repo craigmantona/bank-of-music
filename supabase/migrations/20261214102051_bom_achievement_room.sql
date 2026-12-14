@@ -69,10 +69,60 @@ create table bom_achievements.settings (
   singleton boolean primary key default true check (singleton),
   state text not null default 'hidden' check (state in ('hidden','admin_preview','live','archived')),
   launched_at timestamptz,
+  backfill_started_at timestamptz,
   backfill_cursor uuid,
+  backfill_scanned boolean not null default false,
   backfill_pending boolean not null default false
 );
 insert into bom_achievements.settings default values;
+
+create table bom_achievements.backfill_retry (
+  user_id uuid primary key references public.profiles on delete cascade,
+  retry_at timestamptz not null
+);
+create index achievement_retry_due_idx on bom_achievements.backfill_retry (retry_at);
+
+-- Only global member availability is published. Definitions, account state,
+-- awards and the distinction between Hidden and Admin Preview stay private.
+create table public.bom_achievement_visibility (
+  singleton boolean primary key default true check (singleton),
+  available boolean not null,
+  revision integer not null default 0
+);
+alter table public.bom_achievement_visibility enable row level security;
+revoke all on public.bom_achievement_visibility from public, anon, authenticated, service_role;
+grant select on public.bom_achievement_visibility to anon, authenticated;
+create policy "Read global Trophy Room availability" on public.bom_achievement_visibility
+  for select to anon, authenticated using (true);
+insert into public.bom_achievement_visibility (available) values (false);
+
+create function bom_achievements.publish_visibility() returns trigger
+language plpgsql set search_path = ''
+as $$
+declare member_available boolean := new.launched_at is not null and new.state in ('live','archived');
+begin
+  update public.bom_achievement_visibility set available = member_available, revision = revision + 1
+  where singleton and (
+    available is distinct from member_available
+    or (member_available and old.state is distinct from new.state)
+  );
+  return null;
+end;
+$$;
+create trigger bom_achievement_publish_visibility
+after update of state, launched_at on bom_achievements.settings
+for each row execute function bom_achievements.publish_visibility();
+
+do $$
+begin
+  if exists (select from pg_publication where pubname = 'supabase_realtime' and not puballtables)
+    and not exists (select from pg_publication_tables
+                    where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'bom_achievement_visibility')
+  then
+    alter publication supabase_realtime add table public.bom_achievement_visibility;
+  end if;
+end;
+$$;
 
 create table bom_achievements.audit (
   id bigint generated always as identity primary key,
@@ -100,7 +150,8 @@ create table bom_achievements.track_sets (
 do $$
 declare name text;
 begin
-  foreach name in array array['collections','criteria','definitions','awards','progress','settings','audit','imports','track_sets'] loop
+  foreach name in array array['collections','criteria','definitions','awards','progress','settings',
+    'backfill_retry','audit','imports','track_sets'] loop
     execute format('alter table bom_achievements.%I enable row level security', name);
   end loop;
 end;
@@ -135,7 +186,7 @@ insert into bom_achievements.criteria (key,label,supported,needs_approval,source
   ('christmas_vote','Participated in approved Christmas Number 1 voting',true,false,'christmas-number-one',true,true),
   ('bond_tracks','Verified Bond collection tracks',true,false,'james-bond-special',true,true),
   ('number_ones','Distinct UK Number One singles rated',true,false,null,false,true),
-  ('perfect_album','Album and all eligible tracks rated 10/10',true,true,null,false,true),
+  ('complete_rated_album','Rated album with every eligible track rated',true,true,null,false,true),
   ('pre_1960','Tracks with release evidence before 1960',true,false,null,false,true),
   ('countries','Artist countries represented',false,false,null,false,true),
   ('both_centuries','Music rated from the 20th and 21st centuries',true,false,null,false,true),
@@ -179,30 +230,52 @@ begin
 end;
 $$;
 
-create function bom_achievements.allowed_source(source text, year smallint) returns boolean
+create function bom_achievements.allowed_source(p_source text, p_year smallint) returns boolean
 language sql stable set search_path = ''
 as $$
-  select source is null or (
-    exists (select from public.feature_settings f where f.feature_key = source and f.state in ('live','archived'))
-    and (source <> 'christmas-number-one' or exists (
+  select p_source is null or (
+    exists (select from public.feature_settings f where f.feature_key = p_source and f.state in ('live','archived'))
+    and (p_source <> 'christmas-number-one' or exists (
       select from public.christmas_number_one_years y
-      where y.year = year and y.voting_approved_at is not null
-        and statement_timestamp() >= make_timestamptz(year, 12, 1, 0, 0, 0, 'Europe/London')
+      where y.year = p_year and y.voting_approved_at is not null
+        and statement_timestamp() >= (private.christmas_number_one_schedule(p_year)->>'opensAt')::timestamptz
     ))
   );
+$$;
+
+-- Resolve legacy text only when exactly one catalogue row matches, including
+-- inactive matches when deciding ambiguity. An existing album ID takes precedence.
+create function bom_achievements.legacy_album(p_artist text, p_title text) returns bigint
+language sql stable strict set search_path = ''
+as $$
+  select min(a.id) from (
+    select id, is_deleted from public.albums
+    where nullif(btrim(p_artist),'') is not null and nullif(btrim(p_title),'') is not null
+      and lower(btrim(artist)) = lower(btrim(p_artist))
+      and lower(btrim(title)) = lower(btrim(p_title))
+    limit 2
+  ) a
+  having count(*) = 1 and bool_and(a.is_deleted is not true);
 $$;
 
 create function bom_achievements.metrics(member uuid, starts timestamptz, ends timestamptz, extended boolean)
 returns jsonb language sql stable set search_path = ''
 as $$
-  with album_ratings as materialized (
-    select a.id, a.artist, coalesce(a.original_release_date, a.release_date) release_date, r.created_at, r.rating
-    from public.ratings r join public.albums a on a.id = r.album_id and a.is_deleted is not true
-    where r.user_id = member and (starts is null or r.created_at >= starts) and (ends is null or r.created_at < ends)
+  with album_mentions as (
+    select coalesce(r.album_id, bom_achievements.legacy_album(r.artist_name, r.album_title)) album_id,
+           r.created_at, r.album_id is not null as catalogue_linked
+    from public.ratings r where r.user_id = member
+  ), album_first_ratings as (
+    select album_id, min(created_at) created_at, bool_or(catalogue_linked) catalogue_linked from album_mentions
+    where album_id is not null group by album_id
+  ), album_ratings as materialized (
+    select a.id, a.artist, coalesce(a.original_release_date, a.release_date) release_date, r.created_at, r.catalogue_linked
+    from album_first_ratings r join public.albums a on a.id = r.album_id and a.is_deleted is not true
+    where (starts is null or r.created_at >= starts) and (ends is null or r.created_at < ends)
   ), raw_tracks as materialized (
     select coalesce(r.canonical_song_id, s.canonical_song_id) recording, r.song_id,
            coalesce('c:' || coalesce(r.canonical_song_id, s.canonical_song_id)::text, 's:' || r.song_id::text) identity,
-           r.created_at, r.rating
+           r.created_at
     from public.song_ratings r left join public.songs s on s.id = r.song_id
     where r.user_id = member and (starts is null or r.created_at >= starts) and (ends is null or r.created_at < ends)
       and (s.id is not null and s.is_deleted is not true or
@@ -211,7 +284,7 @@ as $$
              or not exists (select from public.songs occurrence where occurrence.canonical_song_id = r.canonical_song_id)
            ))
   ), tracks as materialized (
-    select distinct on (identity) identity, recording, song_id, created_at, rating
+    select distinct on (identity) identity, recording, song_id, created_at
     from raw_tracks order by identity, (recording is not null) desc, created_at desc nulls last, song_id desc nulls last
   ), reviews as materialized (
     select r.album_id from public.album_reviews r
@@ -280,7 +353,7 @@ as $$
     select song.album_id from tracks t join public.songs song on song.id = t.song_id
     where extended and song.is_deleted is not true and song.album_id is not null
   ), completions as (
-    select c.album_id, bool_and(t.rating = 10) all_perfect
+    select c.album_id
     from candidate_albums c join public.albums a on a.id = c.album_id and a.is_deleted is not true
     join public.songs s on s.album_id = c.album_id and s.is_deleted is not true
     left join tracks t on t.identity = coalesce('c:' || s.canonical_song_id::text, 's:' || s.id::text)
@@ -298,13 +371,12 @@ as $$
     'artists', (select count(*) from rated_artist_credits where credit not in ('','various artists','various','unknown artist')),
     'artist_albums', (select coalesce(max(amount),0) from artist_albums),
     'completed_albums', (select count(*) from completions),
-    'perfect_album', (select least(1,count(*)) from completions join album_ratings r on r.id = completions.album_id
-                     where r.rating = 10 and completions.all_perfect),
+    'complete_rated_album', (select count(*) from completions join album_ratings r on r.id = completions.album_id),
     'active_days', (select count(distinct (created_at at time zone 'Europe/London')::date) from activity),
     'active_months', (select count(distinct date_trunc('month', created_at at time zone 'Europe/London'))
                       from activity),
     'founding', (select p.is_founding_member::integer from public.profiles p where p.id = member),
-    'top_ten', (select (p.public_top_albums_enabled and (select count(*) from album_ratings) >= 10)::integer
+    'top_ten', (select (p.public_top_albums_enabled and (select count(*) from album_ratings where catalogue_linked) >= 10)::integer
                 from public.profiles p where p.id = member),
     'member_years', (select greatest(0, extract(year from age(statement_timestamp() at time zone 'Europe/London',
                                 u.created_at at time zone 'Europe/London'))::integer) from auth.users u where u.id = member),
@@ -319,21 +391,28 @@ as $$
 $$;
 
 create function bom_achievements.edition_value(
-  member uuid, rule text, year smallint, starts timestamptz, ends timestamptz
+  p_member uuid, p_rule text, p_year smallint, p_starts timestamptz, p_ends timestamptz
 ) returns integer language sql stable set search_path = ''
 as $$
-  select case when rule = 'christmas_vote' then (
+  select case when p_rule = 'christmas_vote' then (
     select count(*)::integer from public.christmas_number_one_votes v
-    where v.year = year and v.user_id = member
-      and (starts is null or v.created_at >= starts) and (ends is null or v.created_at < ends)
+    join public.christmas_number_one_years y on y.year = v.year and y.voting_approved_at is not null
+    cross join lateral (select private.christmas_number_one_schedule(p_year) as schedule) official
+    where v.year = p_year and v.user_id = p_member
+      and v.created_at >= greatest(p_starts, (official.schedule->>'opensAt')::timestamptz)
+      and v.created_at < least(p_ends, (official.schedule->>'closesAt')::timestamptz)
   ) else (
     select count(*)::integer
     from bom_achievements.track_sets track
-    where track.criterion = rule and track.edition_year = year
+    where track.criterion = p_rule and track.edition_year = p_year
       and exists (
         select from public.song_ratings r left join public.songs s on s.id = r.song_id
-        where r.user_id = member and coalesce(r.canonical_song_id, s.canonical_song_id) = track.recording_id
-          and (starts is null or r.created_at >= starts) and (ends is null or r.created_at < ends)
+        where r.user_id = p_member and coalesce(r.canonical_song_id, s.canonical_song_id) = track.recording_id
+          and (p_starts is null or r.created_at >= p_starts) and (p_ends is null or r.created_at < p_ends)
+          and (p_rule <> 'christmas_tracks' or (
+            r.created_at >= make_timestamptz(p_year, 12, 1, 0, 0, 0, 'Europe/London')
+            and r.created_at < make_timestamptz(p_year + 1, 1, 1, 0, 0, 0, 'Europe/London')
+          ))
       )
   ) end;
 $$;
@@ -353,7 +432,7 @@ as $$
     union all select null::timestamptz, null::timestamptz, null::text
   ), metric_windows as materialized (
     select starts_at, ends_at,
-      bom_achievements.metrics(member, starts_at, ends_at, coalesce(bool_or(criterion in ('completed_albums','perfect_album')),false)) data
+      bom_achievements.metrics(member, starts_at, ends_at, coalesce(bool_or(criterion in ('completed_albums','complete_rated_album')),false)) data
     from windows group by starts_at, ends_at
   )
   select d.key, coalesce((w.data->>d.criterion)::integer, 0)
@@ -377,7 +456,7 @@ declare
   existing timestamptz;
   calculated jsonb;
 begin
-  select * into rollout from bom_achievements.settings;
+  select * into rollout from bom_achievements.settings for share;
   if rollout.state <> 'live' or rollout.launched_at is null then return false; end if;
   if not pg_try_advisory_xact_lock(hashtextextended('bom-achievements:' || member::text, 0)) then return false; end if;
   select p.checked_at into existing from bom_achievements.progress p where p.user_id = member;
@@ -410,27 +489,83 @@ declare
   person uuid;
   processed integer := 0;
   last_id uuid;
+  swept boolean;
+  unaccounted boolean;
+  scanned integer := 0;
   limit_count integer := least(50,greatest(1,batch_size));
 begin
   if not pg_try_advisory_xact_lock(hashtextextended('bom-achievement-worker', 0)) then return 0; end if;
   select * into rollout from bom_achievements.settings;
   if rollout.state <> 'live' or rollout.launched_at is null then return 0; end if;
   if rollout.backfill_pending then
-    for person in select p.id from public.profiles p
-      where rollout.backfill_cursor is null or p.id > rollout.backfill_cursor
-      order by p.id limit limit_count
+    delete from bom_achievements.backfill_retry retry where not exists (
+      select from public.profiles p join auth.users u on u.id = p.id
+      where p.id = retry.user_id and u.is_anonymous is not true
+    );
+    for person in select retry.user_id from bom_achievements.backfill_retry retry
+      where retry.retry_at <= clock_timestamp() order by retry.retry_at, retry.user_id limit limit_count
     loop
-      perform bom_achievements.refresh(person);
-      last_id := person;
+      if bom_achievements.refresh(person, true) or exists (
+        select from bom_achievements.progress p where p.user_id = person and p.checked_at >= rollout.backfill_started_at
+      ) then
+        delete from bom_achievements.backfill_retry where user_id = person;
+      else
+        update bom_achievements.backfill_retry set retry_at = clock_timestamp() + interval '45 seconds' where user_id = person;
+      end if;
       processed := processed + 1;
     end loop;
-    update bom_achievements.settings set backfill_cursor = last_id, backfill_pending = processed = limit_count;
-    return processed;
+    swept := rollout.backfill_scanned;
+    if not swept and processed < limit_count then
+      for person in select p.id from public.profiles p join auth.users u on u.id = p.id
+        where u.is_anonymous is not true and (rollout.backfill_cursor is null or p.id > rollout.backfill_cursor)
+        order by p.id limit (limit_count - processed)
+      loop
+        if not bom_achievements.refresh(person, true) and not exists (
+          select from bom_achievements.progress p where p.user_id = person and p.checked_at >= rollout.backfill_started_at
+        ) then
+          insert into bom_achievements.backfill_retry values (person, clock_timestamp() + interval '45 seconds')
+          on conflict (user_id) do nothing;
+        end if;
+        last_id := person;
+        scanned := scanned + 1;
+      end loop;
+      swept := scanned < limit_count - processed;
+    end if;
+    if swept and not exists (select from bom_achievements.backfill_retry) then
+      -- Reconcile accounts that became eligible behind the cursor before
+      -- marking this run complete. Later arrivals are covered by the normal sweep.
+      select exists (
+        select from public.profiles p join auth.users u on u.id = p.id
+        left join bom_achievements.progress progress on progress.user_id = p.id
+        where u.is_anonymous is not true and u.created_at <= rollout.backfill_started_at
+          and (progress.checked_at is null or progress.checked_at < rollout.backfill_started_at)
+      ) into unaccounted;
+      if unaccounted then
+        update bom_achievements.settings set backfill_scanned = false, backfill_cursor = null;
+      else
+        update bom_achievements.settings set backfill_scanned = true,
+          backfill_cursor = coalesce(last_id,backfill_cursor), backfill_pending = false;
+      end if;
+    else
+      update bom_achievements.settings set backfill_scanned = swept, backfill_cursor = coalesce(last_id,backfill_cursor);
+    end if;
+    return processed + scanned;
   end if;
 
-  for person in select p.user_id from bom_achievements.progress p
-      where p.checked_at < statement_timestamp() - interval '4 hours'
-      order by p.checked_at limit limit_count
+  for person in (
+    select p.id from public.profiles p join auth.users u on u.id = p.id
+    where u.is_anonymous is not true and not exists (select from bom_achievements.progress progress where progress.user_id = p.id)
+    order by p.id limit limit_count
+  )
+  loop
+    perform bom_achievements.refresh(person);
+    processed := processed + 1;
+  end loop;
+  for person in (
+    select p.user_id from bom_achievements.progress p
+    where p.checked_at < statement_timestamp() - interval '4 hours'
+    order by p.checked_at limit (limit_count - processed)
+  )
   loop
     perform bom_achievements.refresh(person);
     processed := processed + 1;
@@ -613,6 +748,7 @@ begin
     return jsonb_build_object(
       'state',current_settings.state,'launchedAt',current_settings.launched_at,
       'backfillPending',current_settings.backfill_pending,
+      'backfillRetries',(select count(*) from bom_achievements.backfill_retry),
       'collections',(select jsonb_agg(jsonb_build_object('key',c.key,'name',c.name) order by c.position) from bom_achievements.collections c),
       'criteria',(select jsonb_agg(to_jsonb(c) order by c.label) from bom_achievements.criteria c),
       'items',(select coalesce(jsonb_agg(bom_achievements.card(d) || jsonb_build_object(
@@ -649,12 +785,15 @@ begin
       update bom_achievements.settings
         set state = next_state,
             launched_at = case when next_state = 'live' then coalesce(launched_at,clock_timestamp()) else launched_at end,
+            backfill_started_at = case when next_state = 'live' and launched_at is null then clock_timestamp() else backfill_started_at end,
             backfill_pending = backfill_pending or (next_state = 'live' and launched_at is null);
     elsif p_action = 'recalculate' then
       if current_settings.state <> 'live' or current_settings.launched_at is null then
         raise exception 'The room must be Live to queue a recalculation' using errcode = '22023';
       end if;
-      update bom_achievements.settings set backfill_cursor = null,backfill_pending = true;
+      delete from bom_achievements.backfill_retry;
+      update bom_achievements.settings set backfill_cursor = null, backfill_scanned = false,
+        backfill_started_at = clock_timestamp(), backfill_pending = true;
     else
       update bom_achievements.awards set revoked_at = clock_timestamp(),favourite = false,showcased = false
       where user_id = (p_data->>'member')::uuid and achievement = input_key and revoked_at is null;

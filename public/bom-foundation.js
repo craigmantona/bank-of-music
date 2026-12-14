@@ -268,6 +268,7 @@
   if (sessionStatus) new MutationObserver(activate).observe(sessionStatus, { childList: true, subtree: true, characterData: true });
   window.addEventListener("bom:presentation-ready", activate);
   window.addEventListener("bom:trophy-navigation", activate);
+  window.addEventListener("bom:trophy-availability", renderProfileMenu);
   window.addEventListener("bom:spotify-connection", (event) => {
     renderSpotifyState(Boolean(event.detail?.connected));
   });
