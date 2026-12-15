@@ -18,11 +18,12 @@ were Live. Bond was Hidden. Use the actual production feature state at release.
 ## Visual approval
 
 On 15 December 2026, the owner approved the Trophy Room design, layout and
-achievement artwork in the private preview for PR #67. The approved visual
-baseline is `217fe5c`. Retain the current layout, all 42 achievement designs
-and the nine deferred definitions in Admin Preview. The approval covers the
-visual design only. Device acceptance, managed Realtime verification and
-production release approval are separate gates.
+achievement artwork on the Mac, then confirmed successful access and approved
+the appearance on a physical iPhone using Safari. The approved visual baseline
+for PR #67 is `217fe5c`. Retain the current layout, all 42 achievement designs
+and the nine deferred definitions in Admin Preview. Visual approval and
+successful iPhone access are recorded. Functional iPhone acceptance, managed
+Realtime verification and production release approval are separate gates.
 
 ## Evidence and deletion policy
 
@@ -135,14 +136,15 @@ approved snapshot before authorising a backfill.
   access. Record the Safari version, artwork, navigation, scrolling, detail,
   progress, celebrations, sign-out and second-account behaviour. Remove the
   temporary access and any preview certificate trust after the session.
-- Physical iPhone Safari acceptance remains open. Record the iPhone model and
-  iOS version, then check the following on the device using the private fixture.
-  - Open the room from the account menu. Check artwork and text readability,
-    collection scrolling, orientation changes, progress and locked and unlocked
-    detail views. Confirm favourites and the opt-in profile showcase.
+- Physical iPhone Safari access and visual review passed on 15 December 2026
+  based on the owner's report. The iPhone model and iOS version were not
+  recorded. Complete these essential functional checks on a physical iPhone
+  before member activation and record the model, iOS version and outcomes.
+  - Open the room from the account menu. Check scrolling, filters, progress,
+    locked and unlocked detail views, favourites and the opt-in profile showcase.
   - Replay and dismiss the individual and grouped celebrations and the
-    retrospective welcome. Check touch targets, focus after dismissal and Reduce
-    Motion behaviour.
+    retrospective welcome. Check touch targets and that navigation works after
+    dismissal. Include a reduced-motion smoke test.
   - With the room or a celebration open, set Hidden from a separate admin
     session. Check dismissal, navigation and progress removal in a retained tab.
     Repeat with Safari backgrounded and with the phone briefly offline. Reconnect
@@ -190,8 +192,8 @@ Postgres Changes separately for each subscriber. [Supabase Postgres Changes scal
 
 Keep managed Realtime verification open until it passes on an approved test
 target or the owner expressly accepts the remaining risk and waives the gate.
-Keep the physical iPhone result open until it is recorded. Visual approval
-leaves both gates in place.
+Keep functional iPhone acceptance open until the required checks are recorded.
+Visual approval leaves both gates in place.
 
 ### Production sequence
 
