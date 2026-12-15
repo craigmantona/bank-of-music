@@ -15,6 +15,15 @@ were Live. Bond was Hidden. Use the actual production feature state at release.
 3. Exercise isolated SQL and browser fixtures before preparing the draft PR.
    Keep publishing and all production operations outside this change.
 
+## Visual approval
+
+On 15 December 2026, the owner approved the Trophy Room design, layout and
+achievement artwork in the private preview for PR #67. The approved visual
+baseline is `217fe5c`. Retain the current layout, all 42 achievement designs
+and the nine deferred definitions in Admin Preview. The approval covers the
+visual design only. Device acceptance, managed Realtime verification and
+production release approval are separate gates.
+
 ## Evidence and deletion policy
 
 - Album ratings count once per live catalogue album ID. A legacy text-only
@@ -126,6 +135,19 @@ approved snapshot before authorising a backfill.
   access. Record the Safari version, artwork, navigation, scrolling, detail,
   progress, celebrations, sign-out and second-account behaviour. Remove the
   temporary access and any preview certificate trust after the session.
+- Physical iPhone Safari acceptance remains open. Record the iPhone model and
+  iOS version, then check the following on the device using the private fixture.
+  - Open the room from the account menu. Check artwork and text readability,
+    collection scrolling, orientation changes, progress and locked and unlocked
+    detail views. Confirm favourites and the opt-in profile showcase.
+  - Replay and dismiss the individual and grouped celebrations and the
+    retrospective welcome. Check touch targets, focus after dismissal and Reduce
+    Motion behaviour.
+  - With the room or a celebration open, set Hidden from a separate admin
+    session. Check dismissal, navigation and progress removal in a retained tab.
+    Repeat with Safari backgrounded and with the phone briefly offline. Reconnect
+    and verify that Hidden content stays cleared. Sign out and switch fixture
+    accounts, then check for stale trophies, notices or progress.
 - Use a separately approved, independent synthetic-only Supabase project for
   hosted Realtime. Verify its project reference, quota and billing plan, and leave
   production project configuration, Git integration and keys alone. Provision
@@ -141,11 +163,42 @@ approved snapshot before authorising a backfill.
   and across sign-out and an account switch. Use a separate anonymous subscriber
   to check the broadcast shape and confirm private tables, definitions, reports and
   artwork remain inaccessible. Record repeated test-run timings with the build,
-  test project, browser and network. Keep simulated and hosted results separate.
+  test project, browser and network. Confirm publication membership, subscriber
+  permissions, the visibility-only payload and the HTTP status path. Compare
+  hosted timings with the fallback bound under representative connection load.
+
+### Realtime evidence and release decision
+
+On the owner-only local fixture, real PostgreSQL replication over WebSockets
+cleared five browser views about 0.8 seconds after the Admin save response.
+Blocking WebSockets cleared the room through HTTP in 25.0 seconds. Blocking
+WebSockets and stalling the HTTP status request cleared the room and progress
+teaser in 29.1 seconds. Offline recovery and account switching passed in the
+automated browsers. A guest subscription to the private awards table was denied.
+
+The remaining managed Realtime risk is chiefly delayed removal from an already
+open page and availability loss during an outage. Hidden cuts off new member
+achievement and showcase responses when the setting commits. The HTTP check is
+independent of the WebSocket connection and clears the interface on failure or
+timeout. Successful polling requires the managed Data API, and the clearing
+deadline relies on a runnable browser event loop. Foreground fallback can leave
+previously loaded content visible for up to about 30 seconds under tested
+conditions. The local measurements leave hosted
+publication and role configuration, delivery and reconnection under load, and
+HTTP availability on the intended path to be verified. Supabase authorises
+Postgres Changes separately for each subscriber. [Supabase Postgres Changes scaling](https://supabase.com/docs/guides/realtime/postgres-changes#scaling-postgres-changes)
+
+Keep managed Realtime verification open until it passes on an approved test
+target or the owner expressly accepts the remaining risk and waives the gate.
+Keep the physical iPhone result open until it is recorded. Visual approval
+leaves both gates in place.
+
+### Production sequence
 
 1. Complete isolated testing and keep member incentives off through the 2026
-   voting cutoff on 21 December at 00:00 UK time. Rating incentives could change
-   the contribution tie-break, which uses qualifying ratings at the cutoff.
+   voting cutoff on 21 December at 00:00 UK time. Keep the production hold until
+   the frozen snapshot has been verified. Rating incentives could change the
+   contribution tie-break, which uses qualifying ratings at the cutoff.
 2. Verify the frozen Christmas contribution snapshot after the cutoff using
    approved operator checks. Keep its inputs, contribution values and standings
    private and let the authorised Christmas Eve reveal follow its existing route.
@@ -165,9 +218,9 @@ approved snapshot before authorising a backfill.
    under explicit approval. Admin definition previews stay available to admins.
    Guest and member-facing surfaces and the award worker stay off.
 5. After the authorised Christmas Eve reveal, consider member activation.
-   Boxing Day, 26 December 2026, is provisional. Reconcile the private forecast
-   from the approved baseline and obtain separate approval before going Live
-   or starting retrospective awards.
+   Boxing Day, 26 December 2026, is provisional. Close the outstanding acceptance
+   gates, reconcile the private forecast from the approved baseline and obtain
+   separate approval before going Live or starting retrospective awards.
 6. Confirm that the backfill is complete, the retry queue is empty, and every
    expected member-and-achievement pair exists exactly once. Investigate
    differences between the forecast, the ledger and contributions received
@@ -201,8 +254,13 @@ If a signal is missed, the client rechecks the single status row every 25
 seconds while in use and gives each request at most five seconds. The expected
 fallback bound for a connected foreground tab with a runnable event loop is
 30 seconds. Backgrounded and offline pages clear their achievement content and
-must revalidate before showing it again. Validate the cutoff on a retained tab,
-a second client and an offline client during rollback checks.
+must revalidate before showing it again. During rollback, confirm that new
+member API and showcase requests stop returning achievement content. Check a
+retained foreground tab with WebSockets available, a second client with
+WebSockets blocked, and an offline client after reconnection. If the foreground
+fallback exceeds the expected bound or content returns after revalidation,
+keep achievements Hidden and treat the client check as failed before any
+reactivation. Use the approved static rollback procedure when needed.
 
 Previous unlocks and consents stay in the private ledger. If needed,
 pause the named `bom-achievement-batch` job and roll the static site back to the
