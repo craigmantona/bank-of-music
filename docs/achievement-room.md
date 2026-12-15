@@ -143,25 +143,8 @@ approved snapshot before authorising a backfill.
   reconnection and account switching. The iPhone model and iOS version were not
   supplied. The owner-only preview and its synthetic services were retired
   after acceptance. Keep the device evidence and private artwork out of the
-  public repository.
-- Use a separately approved, independent synthetic-only Supabase project for
-  hosted Realtime. Verify its project reference, quota and billing plan, and leave
-  production project configuration, Git integration and keys alone. Provision
-  synthetic users by invitation only, use visibly synthetic art in the hosted
-  backend, and keep real private seed and production exports out. The Realtime
-  endpoint can accept anonymous test subscriptions. Only the global availability
-  bit and its revision may be available from the signal table.
-- In two foreground browser sessions, wait for Realtime subscription confirmation.
-  From a separate administrator session, set Hidden and measure timing from the
-  successful change. Record elapsed time to the broadcast and to dismissal and
-  removal of navigation, progress, showcase and private detail. Repeat with the
-  socket blocked to exercise the HTTP fallback, with an offline reconnection,
-  and across sign-out and an account switch. Use a separate anonymous subscriber
-  to check the broadcast shape and confirm private tables, definitions, reports and
-  artwork remain inaccessible. Record repeated test-run timings with the build,
-  test project, browser and network. Confirm publication membership, subscriber
-  permissions, the visibility-only payload and the HTTP status path. Compare
-  hosted timings with the fallback bound under representative connection load.
+  public repository. Reopen the preview or repeat manual device checks only for
+  a specific regression or a material change that affects physical Safari.
 
 ### HTTP-only visibility and optional Realtime
 
@@ -176,21 +159,8 @@ and uncached egress on an approved hosted test target before relying on the path
 at member scale. [Supabase egress accounting](https://supabase.com/docs/guides/platform/manage-your-usage/egress)
 
 The checked-in `BOM_ACHIEVEMENT_REALTIME` setting in `config.js` is `false`.
-Set it to the boolean `true` only after verification and separate owner
-approval for managed Realtime. Version the config script, rebuild and publish
-the approved static build, then verify the optional subscription. The browser
-always keeps HTTP polling active, including if the subscription fails.
-Transport selection is independent of room visibility, awards and backfill.
-The existing publication wiring and authorization rules remain available.
-
-### Realtime evidence and release decision
-
-On the owner-only local fixture, real PostgreSQL replication over WebSockets
-cleared five browser views about 0.8 seconds after the Admin save response.
-Blocking WebSockets cleared the room through HTTP in 25.0 seconds. Blocking
-WebSockets and stalling the HTTP status request cleared the room and progress
-teaser in 29.1 seconds. Offline recovery and account switching passed in the
-automated browsers. A guest subscription to the private awards table was denied.
+The owner selected HTTP-only for initial production member activation, subject
+to hosted Data API verification and final release approval.
 
 Hidden cuts off new member achievement and showcase responses when the setting
 commits. Active clients clear previously loaded content on Hidden, on an
@@ -198,15 +168,93 @@ invalid or stale status response, or on a failed or timed-out status request.
 Browser backgrounding and offline events clear the view pending revalidation.
 Foreground polling can leave previously loaded content visible for up to about
 30 seconds with a runnable event loop. A Data API outage can make the room
-temporarily unavailable. The local measurements leave hosted
-publication and role configuration, delivery and reconnection under load, and
-HTTP availability on the intended path to be verified. Supabase authorises
-Postgres Changes separately for each subscriber. [Supabase Postgres Changes scaling](https://supabase.com/docs/guides/realtime/postgres-changes#scaling-postgres-changes)
+temporarily unavailable.
 
-Keep managed Realtime verification open until it passes on an approved test
-target. Any proposal to launch with managed verification still open requires
-the owner's explicit acceptance of that release risk. Approval to implement
-HTTP-only transport does not approve member activation.
+### HTTP-only member activation gate
+
+- Retain the owner’s physical iPhone acceptance and the verified `6ac880e`
+  implementation baseline. Required CI passed 832 application tests, 409
+  database tests and Edge Function type checking. With only local PostgreSQL
+  and PostgREST running, Chromium and mobile WebKit cleared the room and guest
+  showcase in about 25 seconds with zero Trophy Room sockets. A stalled HTTP
+  request cleared mobile WebKit after five seconds from request start. These
+  results cover the Live-to-Hidden path, offline and background recovery and
+  account isolation together with the retained browser regressions.
+- Pass the hosted Admin Preview checks below. Record the build, date, operator,
+  relevant Data API project and the results by role. Confirm that the visibility
+  read is uncached, the request deadline and privacy controls hold, and the
+  measured latency and projected request and egress load fit the current plan.
+- Obtain the owner's explicit approval for HTTP-only member activation after
+  the Christmas safeguards and recovery gates are complete. Managed Realtime
+  stays disabled and its verification belongs to the separate gate below. Its
+  pending status does not block the HTTP-only decision once the HTTP evidence
+  and other release gates pass. Approval of the transport preference does not
+  authorise merge, deployment, migrations, activation or backfill.
+
+### Hosted HTTP verification in Admin Preview
+
+Run this plan only after the cutoff and frozen snapshot verification, on the
+approved build and after separate authorisation for production Admin Preview.
+Keep the room in Admin Preview for every verification step. Use a signed-out
+browser, an approved existing ordinary-member session and an approved admin
+session. Keep checks read-only. Use the ordinary browser and server logs with
+the credentials appropriate to each role. Record only status codes, field names,
+counts, timings and pass or fail. Keep tokens, account IDs, private definitions,
+artwork and cutoff evidence out of the record.
+
+1. **Build and transport.** Confirm the published artifact hash and config show
+   `BOM_ACHIEVEMENT_REALTIME = false`. In a fresh browser, inspect the actual
+   managed Data API request from the production origin and an already-open tab
+   on the approved build. Use a signed-in tab or a guest profile page that
+   normally checks showcase visibility. Verify there are no Trophy Room
+   WebSocket joins. Confirm the origin, the client no-store request path and
+   the absence of a shared cached status response.
+2. **Status and permissions.** For guest and member sessions, verify the status
+   GET returns one row containing only `available: false` and a non-negative
+   safe-integer `revision` that never decreases. Check member navigation,
+   progress and celebrations stay hidden.
+   Use the read-only member `status` action and public showcase read to confirm
+   the unavailable and empty responses. Verify admin access to the aggregate
+   report and definition previews, and ordinary-member and guest rejection of
+   those admin reads. Check RLS, grants and private schema exposure from
+   approved read-only metadata. Test denied writes only in isolated fixtures.
+3. **Timing and capacity.** Use two foreground sessions for five minutes at
+   the normal 25-second interval. Record status response latency and samples at
+   initial load and after focus, background or reconnect. Require each healthy
+   status check to succeed inside the five-second request deadline, with no
+   unexpected errors, throttling or stale status. Review the hosted API baseline
+   and available uncached egress and project headroom against expected active
+   tabs. Use `active tabs / 25` for scheduled requests per second and allow for
+   initial and resume checks. Stop the test if error rates, quota use or existing
+   service health put the zero-cost scope at risk. Any separate hosted load test
+   requires approval.
+4. **Failure handling and decision.** In one test browser, block the status
+   request, then restore it and reconnect. Member surfaces must stay hidden.
+   This verifies containment against the hosted path while Admin Preview is
+   active. Use the retained isolated Live-to-Hidden results for the active
+   member path before launch. Use read-only rollout and award evidence to
+   confirm the worker issues no awards in Admin Preview. A failed check keeps
+   member activation on hold. Prepare rollback, then observe the first
+   separately authorised Live activation and verify expected status and member
+   access. If results differ, set Hidden and follow the rollback procedure.
+
+### Optional managed Realtime activation gate
+
+Keep the application subscription disabled until verified on a separately
+approved, independent synthetic-only managed Supabase project. Confirm eligible
+zero-cost capacity, publication membership, subscriber grants and RLS. Verify
+delivery to multiple sessions, reconnection and the visibility-only payload.
+Confirm guests cannot subscribe to private achievement data. Compare hosted
+delivery with HTTP polling during socket failure or delay. In local testing,
+PostgreSQL replication over WebSockets cleared five browser views about 0.8
+seconds after the admin save. Managed delivery and subscriber behavior still
+need evidence. [Supabase Postgres Changes requirements](https://supabase.com/docs/guides/realtime/postgres-changes#prepare-a-table)
+
+After separate owner approval, set the client flag to `true`, version the
+config script, rebuild and publish the approved static build. Verify subscriptions
+in the intended environment. HTTP polling stays active. Revert the flag and
+publish the approved HTTP-only asset if managed verification or delivery fails.
+The transport setting is independent of room visibility, awards and backfill.
 
 ### Production sequence
 
@@ -233,9 +281,10 @@ HTTP-only transport does not approve member activation.
    under explicit approval. Admin definition previews stay available to admins.
    Guest and member-facing surfaces and the award worker stay off.
 5. After the authorised Christmas Eve reveal, consider member activation.
-   Boxing Day, 26 December 2026, is provisional. Close the outstanding acceptance
-   gates, reconcile the private forecast from the approved baseline and obtain
-   separate approval before going Live or starting retrospective awards.
+   Boxing Day, 26 December 2026, is provisional. Pass the HTTP-only activation
+   gate, reconcile the private forecast from the approved baseline and obtain
+   explicit approvals before going Live. First activation queues the
+   retrospective backfill, so obtain its separate approval before that action.
 6. Confirm that the backfill is complete, the retry queue is empty, and every
    expected member-and-achievement pair exists exactly once. Investigate
    differences between the forecast, the ledger and contributions received
@@ -264,19 +313,19 @@ timeout. No special-event tables are altered.
 If the release needs containment, set the room Hidden in Achievement Management.
 Member APIs and public showcases enforce that state when the change commits.
 Foreground clients clear loaded achievements, dismiss celebrations, hide
-navigation and return an open Trophy Room to Discover on the Realtime update.
-If a signal is missed, the client rechecks the single status row every 25
-seconds while in use and gives each request at most five seconds. The expected
-fallback bound for a connected foreground tab with a runnable event loop is
-30 seconds. Backgrounded and offline pages clear their achievement content and
+navigation and return an open Trophy Room to Discover on the next HTTP status
+check. The client rechecks the single status row every 25 seconds while in use
+and gives each request at most five seconds. The expected bound for a connected
+foreground tab with a runnable event loop is 30 seconds. Backgrounded and
+offline pages clear their achievement content and
 must revalidate before showing it again. During rollback, confirm that new
 member API and showcase requests stop returning achievement content. Check a
 retained foreground tab using HTTP only and an offline client after reconnection.
 If the optional WebSocket setting is enabled, also test a subscribed client and
-one with WebSockets blocked. If the foreground
-fallback exceeds the expected bound or content returns after revalidation,
-keep achievements Hidden and treat the client check as failed before any
-reactivation. Use the approved static rollback procedure when needed.
+one with WebSockets blocked. If the foreground check exceeds the expected
+bound or content returns after revalidation, keep achievements Hidden and
+treat the client check as failed before any reactivation. Use the approved
+static rollback procedure when needed.
 
 Previous unlocks and consents stay in the private ledger. If needed,
 pause the named `bom-achievement-batch` job and roll the static site back to the
