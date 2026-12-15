@@ -41,7 +41,7 @@ function element() {
   };
 }
 
-function fixture(server, { notices = [] } = {}) {
+function fixture(server, { notices = [], realtime, failSubscription = false } = {}) {
   const room = element();
   const teaser = element();
   const admin = element();
@@ -63,28 +63,37 @@ function fixture(server, { notices = [] } = {}) {
   let nextTimer = 0;
   const intervals = new Map();
   const timeouts = new Map();
+  const reads = [];
+  let subscriptionAttempts = 0;
   const window = {
-    ...host(),
-    setInterval(task) { intervals.set(++nextTimer,task); return nextTimer; },
-    setTimeout(task) { timeouts.set(++nextTimer,task); return nextTimer; }
+    ...host(), BOM_ACHIEVEMENT_REALTIME: realtime,
+    setInterval(task,delay) { intervals.set(++nextTimer,{task,delay}); return nextTimer; },
+    setTimeout(task,delay) { timeouts.set(++nextTimer,{task,delay}); return nextTimer; }
   };
 
   const client = {
     channel() {
+      subscriptionAttempts += 1;
       const feed = {
         on(_event,_filter,handler) { this.handler = handler; return this; },
-        subscribe(callback) { this.status = callback; server.feeds.add(this); this.status("SUBSCRIBED"); }
+        subscribe(callback) {
+          server.feeds.add(this);
+          if (failSubscription) throw new Error("WebSocket setup failed");
+          callback("SUBSCRIBED");
+        }
       };
       return feed;
     },
     removeChannel(feed) { server.feeds.delete(feed); },
     from(table) {
       assert.equal(table,"bom_achievement_visibility");
-      return { select: () => ({
-        abortSignal: signal => ({
-          maybeSingle: () => (server.read ? server.read(signal) : Promise.resolve({ data: {...server.row} }))
-        })
-      }) };
+      return { select: columns => {
+        assert.equal(columns,"available,revision");
+        return { abortSignal: signal => ({ maybeSingle() {
+          reads.push(signal);
+          return server.read ? server.read(signal) : Promise.resolve({ data: {...server.row} });
+        } }) };
+      } };
     },
     async rpc(name,args) {
       assert.ok(name==="bom_achievement_member" || name==="get_bom_achievement_showcase");
@@ -108,11 +117,13 @@ function fixture(server, { notices = [] } = {}) {
   });
 
   return {
-    app, room, teaser, link, showcase, celebration: dialogs[1],
+    app, room, teaser, link, showcase, celebration: dialogs[1], reads,
+    get subscriptionAttempts() { return subscriptionAttempts; },
+    pollDelays: () => [...intervals.values()].map(timer=>timer.delay),
     online(value) { navigator.onLine=value; window.dispatchEvent(new Event(value?"online":"offline")); },
     background(value) { document.hidden=value; document.dispatchEvent(new Event("visibilitychange")); },
-    heartbeat() { for (const run of intervals.values()) run(); },
-    expireStatus() { for (const run of [...timeouts.values()]) run(); }
+    heartbeat() { for (const { task } of intervals.values()) task(); },
+    expireStatus() { for (const { task,delay } of [...timeouts.values()]) if (delay===5000) task(); }
   };
 }
 
@@ -127,36 +138,48 @@ function server() {
   };
 }
 
-test("one public status update clears content, celebrations, menus and showcases across active sessions", async () => {
-  const backend = server();
-  const alice = fixture(backend,{ notices: [trophy] });
-  const aliceOtherTab = fixture(backend);
-  const otherDevice = fixture(backend);
-  const guest = fixture(backend);
-  alice.app.sync("alice");
-  aliceOtherTab.app.sync("alice");
-  otherDevice.app.sync("bob");
-  guest.app.addShowcase("alice",guest.showcase);
-  await settle();
-  assert.equal(alice.celebration.open,true);
-  assert.match(alice.teaser.innerHTML,/Fixture award/);
-  assert.match(guest.showcase.innerHTML,/Fixture award/);
-  aliceOtherTab.app.openRoom();
-  await settle();
-  assert.match(aliceOtherTab.room.innerHTML,/Fixture award/);
-  backend.push(false);
-  for (const client of [alice,aliceOtherTab,otherDevice,guest]) {
-    assert.equal(client.room.hidden,true);
-    assert.equal(client.room.innerHTML,"");
-    assert.equal(client.link.hidden,true);
-    assert.equal(client.teaser.hidden,true);
-    assert.equal(client.teaser.innerHTML,"");
-    assert.equal(client.celebration.open,false);
-    assert.equal(client.celebration.innerHTML,"");
-  }
-  assert.equal(guest.showcase.hidden,true);
-  assert.equal(guest.showcase.innerHTML,"");
+test("the published configuration selects HTTP-only visibility", () => {
+  const window = {};
+  vm.runInNewContext(readFileSync(new URL("../config.js",import.meta.url),"utf8"),{ window });
+  assert.equal(window.BOM_ACHIEVEMENT_REALTIME,false);
 });
+
+for (const realtime of [undefined,true]) {
+  test(`${realtime ? "Realtime with HTTP fallback" : "Default HTTP-only"} clears content, celebrations, menus and showcases across sessions`, async () => {
+    const backend = server();
+    const alice = fixture(backend,{ realtime, notices: [trophy] });
+    const aliceOtherTab = fixture(backend,{ realtime });
+    const otherDevice = fixture(backend,{ realtime });
+    const guest = fixture(backend,{ realtime });
+    const clients = [alice,aliceOtherTab,otherDevice,guest];
+    alice.app.sync("alice");
+    aliceOtherTab.app.sync("alice");
+    otherDevice.app.sync("bob");
+    guest.app.addShowcase("alice",guest.showcase);
+    await settle();
+    assert.equal(alice.celebration.open,true);
+    assert.match(alice.teaser.innerHTML,/Fixture award/);
+    assert.match(guest.showcase.innerHTML,/Fixture award/);
+    aliceOtherTab.app.openRoom();
+    await settle();
+    assert.match(aliceOtherTab.room.innerHTML,/Fixture award/);
+    assert.equal(backend.feeds.size,realtime ? 4 : 0);
+    backend.push(false);
+    if (!realtime) for (const client of clients) client.heartbeat();
+    await settle();
+    for (const client of clients) {
+      assert.equal(client.room.hidden,true);
+      assert.equal(client.room.innerHTML,"");
+      assert.equal(client.link.hidden,true);
+      assert.equal(client.teaser.hidden,true);
+      assert.equal(client.teaser.innerHTML,"");
+      assert.equal(client.celebration.open,false);
+      assert.equal(client.celebration.innerHTML,"");
+    }
+    assert.equal(guest.showcase.hidden,true);
+    assert.equal(guest.showcase.innerHTML,"");
+  });
+}
 
 test("backgrounded and offline views fail closed, then revalidate before showing any content", async () => {
   const backend = server();
@@ -166,6 +189,7 @@ test("backgrounded and offline views fail closed, then revalidate before showing
   tab.app.openRoom();
   await settle();
   tab.background(true);
+  assert.deepEqual(tab.pollDelays(),[]);
   assert.equal(tab.room.innerHTML,"");
   assert.equal(tab.link.hidden,true);
   // An asleep client can miss the database event entirely.
@@ -174,22 +198,25 @@ test("backgrounded and offline views fail closed, then revalidate before showing
   await settle();
   assert.equal(tab.room.hidden,true);
   backend.push(true);
+  tab.heartbeat();
   await settle();
   assert.equal(tab.teaser.hidden,false);
   tab.online(false);
+  assert.deepEqual(tab.pollDelays(),[]);
   assert.equal(tab.teaser.innerHTML,"");
   backend.row = { available: false, revision: 4 };
   tab.online(true);
   await settle();
   assert.equal(tab.link.hidden,true);
   backend.push(true);
+  tab.heartbeat();
   await settle();
   assert.equal(tab.link.hidden,false);
 });
 
 test("the fallback ignores stale responses and ends a hung visibility lease", async () => {
   const backend = server();
-  const tab = fixture(backend);
+  const tab = fixture(backend,{ realtime: true });
   tab.app.sync("alice");
   await settle();
   assert.equal(tab.link.hidden,false);
@@ -213,7 +240,7 @@ test("the fallback ignores stale responses and ends a hung visibility lease", as
 
 test("switching accounts cannot repaint an old room response or keep an old subscription", async () => {
   const backend = server();
-  const tab = fixture(backend);
+  const tab = fixture(backend,{ realtime: true });
   tab.app.sync("alice");
   await settle();
   const response = deferred();
@@ -228,4 +255,49 @@ test("switching accounts cannot repaint an old room response or keep an old subs
   assert.equal(tab.link.hidden,true);
   tab.app.sync("");
   assert.equal(backend.feeds.size,0);
+});
+
+test("HTTP-only polls once every 25 seconds, never overlaps requests and clears stale or stalled status", async () => {
+  const backend = server();
+  const tab = fixture(backend,{ realtime: "true" });
+  tab.app.sync("alice");
+  await settle();
+  assert.deepEqual(tab.pollDelays(),[25000]);
+  assert.equal(tab.subscriptionAttempts,0);
+  const stale = deferred();
+  backend.read = () => stale.promise;
+  tab.heartbeat();
+  tab.heartbeat();
+  tab.app.sync("alice");
+  assert.equal(tab.reads.length,2);
+  stale.resolve({data:{available:true,revision:0}});
+  await settle();
+  assert.equal(tab.link.hidden,true);
+
+  delete backend.read;
+  tab.heartbeat();
+  await settle();
+  assert.equal(tab.link.hidden,false);
+  backend.read = () => new Promise(()=>{});
+  tab.heartbeat();
+  tab.expireStatus();
+  assert.equal(tab.reads.at(-1).aborted,true);
+  assert.equal(tab.link.hidden,true);
+  tab.app.sync("");
+  assert.deepEqual(tab.pollDelays(),[]);
+});
+
+test("Realtime setup failure preserves the independent HTTP poll", async () => {
+  const backend = server();
+  const tab = fixture(backend,{ realtime: true, failSubscription: true });
+  tab.app.sync("alice");
+  await settle();
+  assert.equal(tab.subscriptionAttempts,1);
+  assert.equal(backend.feeds.size,0);
+  assert.deepEqual(tab.pollDelays(),[25000]);
+  assert.equal(tab.link.hidden,false);
+  backend.push(false);
+  tab.heartbeat();
+  await settle();
+  assert.equal(tab.link.hidden,true);
 });

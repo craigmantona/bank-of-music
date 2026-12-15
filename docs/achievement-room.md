@@ -22,8 +22,9 @@ achievement artwork on the Mac, then confirmed successful access and approved
 the appearance on a physical iPhone using Safari. The approved visual baseline
 for PR #67 is `217fe5c`. Retain the current layout, all 42 achievement designs
 and the nine deferred definitions in Admin Preview. Visual approval and
-successful iPhone access are recorded. Functional iPhone acceptance, managed
-Realtime verification and production release approval are separate gates.
+successful iPhone access are recorded. The owner also reported that the
+remaining physical iPhone Safari functional checks passed on 15 December 2026.
+Managed Realtime verification and production release approval remain open.
 
 ## Evidence and deletion policy
 
@@ -136,20 +137,13 @@ approved snapshot before authorising a backfill.
   access. Record the Safari version, artwork, navigation, scrolling, detail,
   progress, celebrations, sign-out and second-account behaviour. Remove the
   temporary access and any preview certificate trust after the session.
-- Physical iPhone Safari access and visual review passed on 15 December 2026
-  based on the owner's report. The iPhone model and iOS version were not
-  recorded. Complete these essential functional checks on a physical iPhone
-  before member activation and record the model, iOS version and outcomes.
-  - Open the room from the account menu. Check scrolling, filters, progress,
-    locked and unlocked detail views, favourites and the opt-in profile showcase.
-  - Replay and dismiss the individual and grouped celebrations and the
-    retrospective welcome. Check touch targets and that navigation works after
-    dismissal. Include a reduced-motion smoke test.
-  - With the room or a celebration open, set Hidden from a separate admin
-    session. Check dismissal, navigation and progress removal in a retained tab.
-    Repeat with Safari backgrounded and with the phone briefly offline. Reconnect
-    and verify that Hidden content stays cleared. Sign out and switch fixture
-    accounts, then check for stale trophies, notices or progress.
+- Physical iPhone Safari acceptance passed on 15 December 2026 based on the
+  owner's report. It included trophy interaction, rotation, celebration replay
+  and dismissal, Hidden during normal use, background recovery, offline
+  reconnection and account switching. The iPhone model and iOS version were not
+  supplied. The owner-only preview and its synthetic services were retired
+  after acceptance. Keep the device evidence and private artwork out of the
+  public repository.
 - Use a separately approved, independent synthetic-only Supabase project for
   hosted Realtime. Verify its project reference, quota and billing plan, and leave
   production project configuration, Git integration and keys alone. Provision
@@ -169,6 +163,26 @@ approved snapshot before authorising a backfill.
   permissions, the visibility-only payload and the HTTP status path. Compare
   hosted timings with the fallback bound under representative connection load.
 
+### HTTP-only visibility and optional Realtime
+
+The release candidate defaults to HTTP-only Trophy Room visibility. The client
+reads the public status row immediately and every 25 seconds while active, with
+a five-second request deadline. Each read selects only `available` and
+`revision` and uses the existing no-store Data API path. Each active tab keeps
+one scheduled poll and one active status request at most. That is 144 scheduled
+reads per active tab per hour, plus initial and resume checks. One hundred
+active tabs average four scheduled reads per second. Confirm Data API latency
+and uncached egress on an approved hosted test target before relying on the path
+at member scale. [Supabase egress accounting](https://supabase.com/docs/guides/platform/manage-your-usage/egress)
+
+The checked-in `BOM_ACHIEVEMENT_REALTIME` setting in `config.js` is `false`.
+Set it to the boolean `true` only after verification and separate owner
+approval for managed Realtime. Version the config script, rebuild and publish
+the approved static build, then verify the optional subscription. The browser
+always keeps HTTP polling active, including if the subscription fails.
+Transport selection is independent of room visibility, awards and backfill.
+The existing publication wiring and authorization rules remain available.
+
 ### Realtime evidence and release decision
 
 On the owner-only local fixture, real PostgreSQL replication over WebSockets
@@ -178,22 +192,21 @@ WebSockets and stalling the HTTP status request cleared the room and progress
 teaser in 29.1 seconds. Offline recovery and account switching passed in the
 automated browsers. A guest subscription to the private awards table was denied.
 
-The remaining managed Realtime risk is chiefly delayed removal from an already
-open page and availability loss during an outage. Hidden cuts off new member
-achievement and showcase responses when the setting commits. The HTTP check is
-independent of the WebSocket connection and clears the interface on failure or
-timeout. Successful polling requires the managed Data API, and the clearing
-deadline relies on a runnable browser event loop. Foreground fallback can leave
-previously loaded content visible for up to about 30 seconds under tested
-conditions. The local measurements leave hosted
+Hidden cuts off new member achievement and showcase responses when the setting
+commits. Active clients clear previously loaded content on Hidden, on an
+invalid or stale status response, or on a failed or timed-out status request.
+Browser backgrounding and offline events clear the view pending revalidation.
+Foreground polling can leave previously loaded content visible for up to about
+30 seconds with a runnable event loop. A Data API outage can make the room
+temporarily unavailable. The local measurements leave hosted
 publication and role configuration, delivery and reconnection under load, and
 HTTP availability on the intended path to be verified. Supabase authorises
 Postgres Changes separately for each subscriber. [Supabase Postgres Changes scaling](https://supabase.com/docs/guides/realtime/postgres-changes#scaling-postgres-changes)
 
 Keep managed Realtime verification open until it passes on an approved test
-target or the owner expressly accepts the remaining risk and waives the gate.
-Keep functional iPhone acceptance open until the required checks are recorded.
-Visual approval leaves both gates in place.
+target. Any proposal to launch with managed verification still open requires
+the owner's explicit acceptance of that release risk. Approval to implement
+HTTP-only transport does not approve member activation.
 
 ### Production sequence
 
@@ -258,8 +271,9 @@ fallback bound for a connected foreground tab with a runnable event loop is
 30 seconds. Backgrounded and offline pages clear their achievement content and
 must revalidate before showing it again. During rollback, confirm that new
 member API and showcase requests stop returning achievement content. Check a
-retained foreground tab with WebSockets available, a second client with
-WebSockets blocked, and an offline client after reconnection. If the foreground
+retained foreground tab using HTTP only and an offline client after reconnection.
+If the optional WebSocket setting is enabled, also test a subscribed client and
+one with WebSockets blocked. If the foreground
 fallback exceeds the expected bound or content returns after revalidation,
 keep achievements Hidden and treat the client check as failed before any
 reactivation. Use the approved static rollback procedure when needed.

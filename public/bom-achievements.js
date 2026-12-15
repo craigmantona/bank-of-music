@@ -18,6 +18,9 @@
     artists: "artists", games: "games", imports: "albums", active_days: "days", active_months: "months",
     member_years: "years", number_ones: "singles", christmas_tracks: "tracks", bond_tracks: "tracks" };
   const initialFilters = { collection: "all", state: "all", sort: "collection" };
+  const realtimeEnabled = window.BOM_ACHIEVEMENT_REALTIME === true;
+  const visibilityPollMs = 25000;
+  const visibilityTimeoutMs = 5000;
   let options;
   let session = "";
   let generation = 0;
@@ -166,13 +169,18 @@
     visibilityExpiresAt = 0;
   }
 
+  async function stopVisibilityChannel() {
+    if (!visibilityChannel) return;
+    const channel = visibilityChannel;
+    visibilityChannel = null;
+    try {
+      await options.client.removeChannel(channel);
+    } catch {}
+  }
+
   function stopVisibilityWatch() {
     stopVisibilityCheck();
-    if (visibilityChannel) {
-      const channel = visibilityChannel;
-      visibilityChannel = null;
-      void options.client.removeChannel(channel);
-    }
+    void stopVisibilityChannel();
   }
 
   async function checkVisibility() {
@@ -189,15 +197,15 @@
       controller.abort();
       visibilityRequest = null;
       if (available || suspendedRoom) clearMemberContent();
-    }, 5000);
+    }, visibilityTimeoutMs);
     try {
       const { data, error } = await options.client.from("bom_achievement_visibility")
         .select("available,revision").abortSignal(controller.signal).maybeSingle();
       if (controller.signal.aborted || visibilityRequest !== controller || snapshot !== contentGeneration) return;
-      if (error || !validVisibility(data)) {
+      if (error || !validVisibility(data) || data.revision < visibilityRevision) {
         if (available || suspendedRoom) clearMemberContent();
-      } else if (data.revision >= visibilityRevision) {
-        visibilityExpiresAt = Date.now() + 30000;
+      } else {
+        visibilityExpiresAt = Date.now() + visibilityPollMs + visibilityTimeoutMs;
         applyVisibility(data);
       }
     } catch {
@@ -210,7 +218,11 @@
 
   function watchVisibility() {
     if (!options || (!session && !showcase) || document.hidden || navigator.onLine === false) return;
-    if (!visibilityChannel && typeof options.client.channel === "function") {
+    if (!visibilityTimer) visibilityTimer = window.setInterval(checkVisibility, visibilityPollMs);
+    void checkVisibility();
+
+    if (!realtimeEnabled || visibilityChannel || typeof options.client.channel !== "function") return;
+    try {
       const channel = options.client.channel(`bom-achievement-visibility-${generation}`);
       visibilityChannel = channel;
       channel.on("postgres_changes", { event: "UPDATE", schema: "public", table: "bom_achievement_visibility" }, ({ new: row }) => {
@@ -222,9 +234,10 @@
       }).subscribe(status => {
         if (status === "SUBSCRIBED" && visibilityChannel === channel) void checkVisibility();
       });
+    } catch {
+      // HTTP continues even if the optional channel fails during setup.
+      void stopVisibilityChannel();
     }
-    if (!visibilityTimer) visibilityTimer = window.setInterval(checkVisibility, 25000);
-    void checkVisibility();
   }
 
   function suspendVisibility() {
