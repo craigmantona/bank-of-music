@@ -176,6 +176,7 @@
     menu.innerHTML = `
       <div class="bom-v1-menu-header"><strong>${escapeHtml(state.displayName)}</strong><small>${state.authenticated ? "Bank of Music account" : "Sign in to rate music"}</small></div>
       ${state.authenticated ? '<button type="button" data-bom-account="profile">Profile</button>' : '<button type="button" data-bom-account="signin">Sign in</button>'}
+      ${state.authenticated && window.BOMAchievements?.isAvailable() ? '<button type="button" data-bom-account="trophies">My Trophy Room</button>' : ""}
       <button type="button" data-bom-account="spotify">Spotify Sync</button>
       ${state.isAdmin ? '<button type="button" data-bom-account="admin">Admin</button>' : ""}
       ${state.isAdmin ? '<button type="button" data-bom-account="game-preview">Private game preview</button>' : ""}
@@ -188,6 +189,8 @@
     renderSpotifyState(Boolean(state?.spotifyConnected));
     const routeBySection = { recommendationsSection: "discover", chartsSection: "charts", librarySection: "ratings" };
     if (state?.currentSectionId) setRoute(routeBySection[state.currentSectionId] || "");
+    if (state?.currentSectionId === "bomTrophyRoom") accountButton.setAttribute("aria-current", "page");
+    else accountButton.removeAttribute("aria-current");
   }
 
   routeButtons.forEach((button) => button.addEventListener("click", async () => {
@@ -237,6 +240,7 @@
     if (!action || !bridge()) return;
     closeMenu();
     if (action === "profile") await bridge().showProfile();
+    if (action === "trophies") window.BOMAchievements?.openRoom();
     if (action === "spotify") await bridge().showSpotify();
     if (action === "logout") await bridge().logout();
     if (action === "signin") {
@@ -263,6 +267,8 @@
   const sessionStatus = document.getElementById("sessionStatus");
   if (sessionStatus) new MutationObserver(activate).observe(sessionStatus, { childList: true, subtree: true, characterData: true });
   window.addEventListener("bom:presentation-ready", activate);
+  window.addEventListener("bom:trophy-navigation", activate);
+  window.addEventListener("bom:trophy-availability", renderProfileMenu);
   window.addEventListener("bom:spotify-connection", (event) => {
     renderSpotifyState(Boolean(event.detail?.connected));
   });
