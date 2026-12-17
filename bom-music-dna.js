@@ -120,27 +120,109 @@
     const knownArtists = rankGroups(artists.filter((group) => group.key), "count", 1);
     const topDecade = knownDecades[0];
     const topArtist = knownArtists[0];
-    if (ratings.length < 8 || (!knownDecades.length && !knownArtists.length)) return {
+    const total = ratings.length;
+    if (total < 8) return {
       title: "Your taste is taking shape",
-      detail: "Your listening profile develops as you rate more music."
+      detail: total
+        ? `${total} ${total === 1 ? "rating" : "ratings"} in. As you rate more music, we’ll look for the artists and eras that recur.`
+        : "Rate a track or album to start seeing your taste take shape.",
+      evidence: ratings, evidenceTitle: "Your first ratings"
     };
-    if (topArtist && topArtist.rows.length >= ratings.length / 3 &&
+    if (!topArtist && !topDecade) return {
+      title: "Your taste is taking shape",
+      detail: `You have ${total} ratings. When artist or release details are available, we can show what ties them together.`,
+      evidence: ratings, evidenceTitle: "Your ratings"
+    };
+    if (topArtist && topArtist.rows.length >= total / 3 &&
         topArtist.rows.length > (knownArtists[1]?.rows.length || 0)) return {
       title: "Artist loyalist",
-      detail: `${topArtist.label} accounts for ${topArtist.rows.length} of your ${ratings.length} ratings.`
+      detail: `${topArtist.label} is the artist you’ve rated most, with ${topArtist.rows.length} of your ${total} ratings.`,
+      evidence: topArtist.rows, evidenceTitle: topArtist.label + " · Identity ratings"
     };
-    if (topDecade && topDecade.rows.length >= ratings.length * 0.6) return {
+    if (topDecade && topDecade.rows.length >= total * 0.6) return {
       title: "Decade devotee",
-      detail: `${topDecade.rows.length} of your ${ratings.length} ratings come from the ${topDecade.label}.`
+      detail: `The ${topDecade.label} stand out. ${topDecade.rows.length} of your ${total} rated tracks and albums are dated to that decade.`,
+      evidence: topDecade.rows, evidenceTitle: topDecade.label + " · Identity ratings"
     };
-    if (knownDecades.length >= 4 && knownArtists.length >= 6) return {
-      title: "Cross-decade explorer",
-      detail: `You’ve rated music across ${knownDecades.length} decades and ${knownArtists.length} artist credits.`
-    };
+    if (knownDecades.length >= 4 && knownArtists.length >= 6) {
+      const eras = knownDecades.map((group) => group.key).sort();
+      return {
+        title: "Cross-decade explorer",
+        detail: `Your rated music stretches from the ${eras[0]} to the ${eras.at(-1)}, spanning ${knownDecades.length} decades and ${knownArtists.length} distinct artist credits.`,
+        evidence: ratings.filter((rating) => rating.decade !== "Unknown"), evidenceTitle: "Ratings with known decades"
+      };
+    }
+    const breadth = [];
+    if (knownArtists.length) breadth.push(`${knownArtists.length} distinct artist ${knownArtists.length === 1 ? "credit" : "credits"}`);
+    if (knownDecades.length) breadth.push(`${knownDecades.length} known ${knownDecades.length === 1 ? "decade" : "decades"}`);
     return {
-      title: "Eclectic listener",
-      detail: `Your ratings span ${knownDecades.length} known decades and ${knownArtists.length} artist credits.`
+      title: "Your own mix",
+      detail: `Your ${total} ratings span ${breadth.join(" and ")}. There’s room for different favourites to emerge.`,
+      evidence: ratings, evidenceTitle: "The ratings behind your mix"
     };
+  }
+
+  function mixtapeInsights(ratings, { decades, artists, periods }) {
+    const insights = [];
+    const names = new Intl.ListFormat("en-GB", { style: "long", type: "conjunction" });
+
+    function leaders(groups) {
+      const ranked = rankGroups(groups, "count", 1);
+      const count = ranked[0]?.rows.length;
+      return ranked.filter((group) => group.rows.length === count);
+    }
+
+    function tiedLabels(groups) {
+      const firstLabels = names.format(groups.slice(0, 3).map((group) => group.label));
+      return groups.length > 3 ? firstLabels + ` and ${groups.length - 3} more` : firstLabels;
+    }
+
+    const topDecades = leaders(decades.filter((group) => group.key !== "Unknown"));
+    if (topDecades.length) {
+      const top = topDecades[0];
+      insights.push({
+        theme: "decades", label: "The eras you rate", section: "Decade DNA", action: "Explore decades",
+        title: topDecades.length > 1 ? `${topDecades.length} decades share the lead` : `The ${top.label} keep showing up`,
+        detail: topDecades.length > 1
+          ? `${tiedLabels(topDecades.slice().sort((a, b) => a.label.localeCompare(b.label, "en-GB")))} each account for ${top.rows.length} ${top.rows.length === 1 ? "rating" : "ratings"}.`
+          : `${top.rows.length} of your ${ratings.length} ratings come from music dated to that decade.`
+      });
+    }
+    const topArtists = leaders(artists.filter((group) => group.key));
+    if (topArtists.length) {
+      const top = topArtists[0];
+      const items = top.rows.length === 1 ? "item" : "items";
+      insights.push({
+        theme: "artists", label: "Your most-rated artists", section: "Artist DNA", action: "Explore artists",
+        title: topArtists.length > 1 ? "A shared top spot" : `${top.label} leads your artist ratings`,
+        detail: topArtists.length > 1
+          ? `${tiedLabels(topArtists)} each appear on ${top.rows.length} rated ${items}.`
+          : `You’ve rated ${top.rows.length} ${items} credited to this artist.`
+      });
+    }
+    const latest = periods.at(-1);
+    if (latest) {
+      const count = latest.rows.length;
+      insights.push({
+        theme: "evolution", label: "Your ratings over time", section: "Musical evolution", action: "See your evolution",
+        title: `Your ${latest.label} ratings`,
+        detail: `${count} of your current ratings ${count === 1 ? "was" : "were"} first saved in ${latest.label}. Open a year to explore the release decades within it.`
+      });
+    }
+    if (ratings.length && !insights.length) {
+      insights.push({
+        theme: "evolution", label: "Your rating style", section: "Rating personality", action: "Explore scores",
+        title: "Your scores tell the story so far",
+        detail: `You’ve saved ${ratings.length} ${ratings.length === 1 ? "rating" : "ratings"}. Artist and release details will add more context as they become available.`
+      });
+    }
+    return insights;
+  }
+
+  function ratedAlbums(albums) {
+    return albums.map((album) => ({
+      key: album.key, label: album.title, rows: [album], average: album.score
+    }));
   }
 
   function element(tag, className, text) {
@@ -173,26 +255,132 @@
 
   function panel(title, description) {
     const section = element("section", "dna-panel");
-    section.append(element("h3", "", title));
+    const heading = element("h4", "", title);
+    heading.tabIndex = -1;
+    section.append(heading);
     if (description) section.append(element("p", "dna-muted", description));
     return section;
   }
 
+  function renderOverview(dashboard, ratings, summary, pick, showCharts) {
+    const profile = identity(ratings, summary);
+    const hero = element("section", "dna-identity");
+    const identityText = element("div", "dna-identity-text");
+    identityText.append(element("p", "dna-eyebrow", "Your musical identity"),
+      element("h3", "", ratings.length ? profile.title : "Your first side is unwritten"),
+      element("p", "dna-identity-copy", profile.detail));
+    if (ratings.length) {
+      identityText.append(button("dna-primary", "View supporting ratings", (event) =>
+        pick(profile.evidenceTitle, profile.evidence, event.currentTarget)));
+    }
+    const collage = element("div", ratings.length ? "dna-collage" : "dna-blank-record");
+    collage.setAttribute("aria-hidden", "true");
+    if (ratings.length) {
+      for (let index = 0; index < 4; index++) collage.append(element("span", "dna-cover"));
+    }
+    hero.append(identityText, collage);
+    dashboard.append(hero);
+
+    const stats = element("section", "dna-stats");
+    stats.setAttribute("aria-label", "Headline statistics");
+    const statItems = [
+      ["Rated items", String(ratings.length), ratings.length, (control) => pick("All ratings", ratings, control)],
+      ["Average score", ratings.length ? average(ratings).toFixed(1) + "/10" : "—", ratings.length,
+        (control) => showCharts(control, "Rating personality")],
+      ["Perfect 10s", String(summary.perfect.length), summary.perfect.length,
+        (control) => pick("Perfect 10 collection", summary.perfect, control)]
+    ];
+    for (const [label, value, count, action] of statItems) {
+      const item = button("dna-stat", "", (event) => action(event.currentTarget));
+      item.append(element("b", "", value), element("span", "", label));
+      item.disabled = count === 0;
+      stats.append(item);
+    }
+    dashboard.append(stats);
+    if (!ratings.length) return;
+
+    const insights = mixtapeInsights(ratings, summary);
+    const mixtape = element("section", "dna-mixtape");
+    const navigation = element("div", "dna-chapter-nav");
+    const header = element("div", "dna-overview-heading");
+    const story = element("div");
+    story.setAttribute("aria-live", "polite");
+    const position = element("span", "dna-chapter-position");
+    let index = 0;
+    function changeChapter(step) {
+      index = (index + step + insights.length) % insights.length;
+      const insight = insights[index];
+      const card = element("article", "dna-insight");
+      card.dataset.theme = insight.theme;
+      card.append(element("p", "dna-eyebrow", insight.label),
+        element("h4", "", insight.title), element("p", "dna-insight-copy", insight.detail),
+        button("dna-insight-action", insight.action, (event) => showCharts(event.currentTarget, insight.section)));
+      position.textContent = `${index + 1} / ${insights.length}`;
+      story.replaceChildren(card);
+    }
+    header.append(element("h3", "", "Inside your mixtape"));
+    if (insights.length > 1) {
+      navigation.append(button("dna-control", "Previous", () => changeChapter(-1)), position,
+        button("dna-control", "Next", () => changeChapter(1)));
+      header.append(navigation);
+    }
+    changeChapter(0);
+    mixtape.append(header, story);
+    dashboard.append(mixtape);
+
+    const chartsLink = element("section", "dna-chart-link");
+    const intro = element("div");
+    intro.append(element("h3", "", "Dig into your DNA"),
+      element("p", "", "Explore the charts, rank your favourites and see the ratings behind them."));
+    chartsLink.append(intro, button("dna-primary", "Open all charts", (event) => showCharts(event.currentTarget)));
+    dashboard.append(chartsLink);
+
+    const albums = rankGroups(ratedAlbums(summary.albums), "average", 1).slice(0, 4);
+    if (albums.length) {
+      const shelf = element("section", "dna-shelf");
+      const heading = element("div", "dna-overview-heading");
+      const covers = element("div", "dna-shelf-grid");
+      const tracksByAlbum = groupTracksByAlbum(ratings);
+      heading.append(element("h3", "", "Highest-rated albums"),
+        button("dna-control", "Album DNA", (event) => showCharts(event.currentTarget, "Album DNA")));
+      albums.forEach(({ rows: [album] }, index) => {
+        const card = button("dna-album-card", "", (event) => pick(album.title,
+          [album, ...(tracksByAlbum.get(album.albumIds[0]) || [])], event.currentTarget,
+          [album.artist, album.year].filter(Boolean).join(" · ")));
+        const sleeve = element("span", "dna-album-sleeve", album.title);
+        sleeve.dataset.palette = String(index);
+        sleeve.setAttribute("aria-hidden", "true");
+        card.append(sleeve, element("strong", "", album.title),
+          element("span", "dna-muted", album.artist || "Unknown artist"),
+          element("b", "dna-score", scoreFormat.format(album.score) + "/10"));
+        covers.append(card);
+      });
+      shelf.append(heading, covers);
+      dashboard.append(shelf);
+    }
+  }
+
   function renderView(view, ratings) {
-    const summary = summarize(ratings);
-    const { dashboard, details, dialog } = view;
-    const pick = (title, list, control, extra) => {
+    const { dashboard, analytics, details, dialog } = view;
+    let screen = dashboard;
+
+    function switchTo(next, focus, top = 0) {
       checkRequest(view.controller.signal, view.isCurrent);
-      view.previousScroll = dialog.scrollTop;
-      dashboard.hidden = true;
-      details.hidden = false;
+      screen.hidden = true;
+      screen = next;
+      screen.hidden = false;
+      dialog.scrollTop = top;
+      focus.focus({ preventScroll: true });
+    }
+
+    function pick(title, list, control, extra) {
+      checkRequest(view.controller.signal, view.isCurrent);
+      const previous = screen;
+      const scroll = dialog.scrollTop;
       details.replaceChildren();
-      const back = button("dna-control", "Back to Music DNA", () => {
+      const back = button("dna-control", previous === analytics ? "Back to charts" : "Back to Music DNA", () => {
+        switchTo(previous, control, scroll);
         details.replaceChildren();
-        details.hidden = true;
-        dashboard.hidden = false;
-        control.focus({ preventScroll: true });
-        dialog.scrollTop = view.previousScroll;
       });
       const heading = element("h3", "dna-detail-title", title);
       heading.tabIndex = -1;
@@ -204,6 +392,7 @@
       details.append(results);
       let cursor = 0;
       const more = button("dna-control", "Show more ratings", () => appendPage(true));
+
       function appendPage(moveFocus = false) {
         const fragment = document.createDocumentFragment();
         for (const rating of ordered.slice(cursor, cursor + detailPageSize)) {
@@ -226,30 +415,35 @@
           firstNew.focus();
         }
       }
+
       details.append(more);
       appendPage();
-      details.scrollIntoView({ block: "start" });
-      heading.focus({ preventScroll: true });
-    };
-
-    function stat(label, value, list, title = label) {
-      const card = button("dna-stat", "", () => pick(title, list, card));
-      card.append(element("b", "", value), element("span", "", label));
-      card.disabled = list.length === 0;
-      return card;
+      switchTo(details, heading);
     }
 
-    const profile = identity(ratings, summary);
-    const hero = element("div", "dna-identity");
-    hero.append(element("p", "dna-eyebrow", "Musical identity"), element("h3", "", profile.title),
-      element("p", "", ratings.length ? profile.detail : "Rate a track or album to start your Music DNA."));
-    const stats = element("div", "dna-stats");
-    stats.append(stat("Ratings", ratings.length, ratings, "All ratings"),
-      stat("Average score", ratings.length ? average(ratings).toFixed(1) + "/10" : "—", ratings, "All ratings"),
-      stat("Perfect 10s", summary.perfect.length, summary.perfect, "Perfect 10 collection"));
-    dashboard.append(hero, stats);
-    if (!ratings.length) return;
+    let chartReturn;
+    let overviewScroll;
+    const chartsHeading = element("h3", "dna-detail-title", "Explore your Music DNA");
+    chartsHeading.tabIndex = -1;
 
+    function showCharts(control, sectionTitle) {
+      checkRequest(view.controller.signal, view.isCurrent);
+      chartReturn = control;
+      overviewScroll = dialog.scrollTop;
+      if (!analytics.childElementCount) {
+        analytics.append(button("dna-control", "Back to Music DNA", () => switchTo(dashboard, chartReturn, overviewScroll)), chartsHeading);
+        renderAnalytics(analytics, ratings, pick);
+      }
+      const target = sectionTitle && Array.from(analytics.querySelectorAll(".dna-panel > h4"))
+        .find((heading) => heading.textContent === sectionTitle);
+      switchTo(analytics, target || chartsHeading);
+      if (target) target.closest(".dna-panel").scrollIntoView({ block: "start" });
+    }
+
+    renderOverview(dashboard, ratings, summarize(ratings), pick, showCharts);
+  }
+
+  function renderAnalytics(analytics, ratings, pick) {
     let type = "all";
     let mode = "count";
     let minimum = 1;
@@ -272,7 +466,7 @@
         updateCharts();
       })
     );
-    dashboard.append(filter, filterStatus, charts);
+    analytics.append(filter, filterStatus, charts);
 
     function renderGroups(title, description, groups, options = {}) {
       const section = panel(title, description);
@@ -282,7 +476,7 @@
       }
       const list = element("div", "dna-bars");
       const peak = groups.reduce((result, group) => Math.max(result, group.rows.length), 1);
-      for (const group of groups) {
+      function renderBar(group) {
         const control = button("dna-bar", "", () => pick(group.label, group.details || group.rows, control, group.extra));
         control.append(element("span", "dna-bar-label", group.label),
           element("span", "dna-bar-count", `${group.rows.length} rated`),
@@ -293,7 +487,7 @@
         fill.style.inlineSize = (options.average ? 10 * group.average : 100 * group.rows.length / peak) + "%";
         meter.append(fill);
         control.append(meter);
-        list.append(control);
+        return control;
       }
       section.append(list);
       if (groups.length > previewSize) {
@@ -304,12 +498,15 @@
         });
         function sync() {
           const expanded = expandedPanels.has(title);
-          Array.from(list.children).forEach((row, index) => { row.hidden = !expanded && index >= previewSize; });
+          const visible = expanded ? groups : groups.slice(0, previewSize);
+          list.replaceChildren(...visible.map(renderBar));
           toggle.textContent = expanded ? "Show fewer" : `Show all ${groups.length}`;
           toggle.setAttribute("aria-expanded", String(expanded));
         }
         sync();
         section.append(toggle);
+      } else {
+        list.append(...groups.map(renderBar));
       }
       return section;
     }
@@ -322,11 +519,11 @@
 
       // Keep album editions distinct. Add any rated canonical track on that edition to its detail.
       const tracksByAlbum = groupTracksByAlbum(filtered);
-      const topAlbums = current.albums.map((album) => ({
-        key: album.key, label: album.title, rows: [album], average: album.score,
-        details: [album, ...(tracksByAlbum.get(album.albumIds[0]) || [])],
-        extra: [album.artist, album.year].filter(Boolean).join(" · ")
-      }));
+      const topAlbums = ratedAlbums(current.albums).map((group) => {
+        const album = group.rows[0];
+        return { ...group, details: [album, ...(tracksByAlbum.get(album.albumIds[0]) || [])],
+          extra: [album.artist, album.year].filter(Boolean).join(" · ") };
+      });
       const scores = groupRatings(filtered, (rating) => rating.score,
         (rating) => scoreFormat.format(rating.score) + "/10").sort((a, b) => a.key - b.key);
       const mostFrequent = rankGroups(scores, "count", 1);
@@ -399,6 +596,8 @@
     heading.id = "bomDnaTitle";
     const header = element("header", "dna-header");
     const dashboard = element("div", "dna-dashboard");
+    const analytics = element("div", "dna-analytics");
+    analytics.hidden = true;
     const details = element("div", "dna-details");
     details.hidden = true;
     const refresh = button("dna-control", "Refresh", () => open({ client, isCurrent }));
@@ -409,7 +608,7 @@
     header.append(heading, actions);
     const status = element("p", "dna-loading", "Loading your saved ratings…");
     status.setAttribute("role", "status");
-    dialog.append(header, status, dashboard, details);
+    dialog.append(header, status, dashboard, analytics, details);
     dialog.addEventListener("cancel", (event) => {
       event.preventDefault();
       close();
@@ -421,7 +620,7 @@
       throw new Error("Music DNA requires dialog support");
     }
     dialog.showModal();
-    const view = { controller, dashboard, details, dialog, isCurrent, previousScroll: 0 };
+    const view = { controller, dashboard, analytics, details, dialog, isCurrent };
     activeView = view;
     void loadRatings(client, controller.signal, isCurrent).then((ratings) => {
       checkRequest(controller.signal, isCurrent);
@@ -430,6 +629,7 @@
     }).catch((error) => {
       if (error?.name === "AbortError" || controller.signal.aborted || !isCurrent()) return;
       dashboard.replaceChildren();
+      analytics.replaceChildren();
       details.replaceChildren();
       status.textContent = "Your ratings couldn’t be loaded. Use Refresh to try again.";
       if (!status.isConnected) header.after(status);
@@ -437,7 +637,7 @@
   }
 
   if (typeof module === "object" && module.exports) {
-    module.exports = { normalizeRatings, summarize, identity, rankGroups, loadRatings, open, close };
+    module.exports = { normalizeRatings, summarize, identity, mixtapeInsights, rankGroups, loadRatings, open, close };
   } else {
     window.BOMMusicDna = { open, close };
   }

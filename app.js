@@ -2789,10 +2789,10 @@ async function openMyMusicDna() {
   if (!myMusicDnaAssets) {
     // Keep the feature off the network until a member opens it.
     const script = document.createElement("script");
-    script.src = "bom-music-dna.js?v=1";
+    script.src = "bom-music-dna.js?v=2";
     const styles = document.createElement("link");
     styles.rel = "stylesheet";
-    styles.href = "bom-music-dna.css?v=1";
+    styles.href = "bom-music-dna.css?v=2";
     myMusicDnaAssets = Promise.all([script, styles].map((asset) => new Promise((resolve, reject) => {
       asset.addEventListener("load", resolve, { once: true });
       asset.addEventListener("error", reject, { once: true });

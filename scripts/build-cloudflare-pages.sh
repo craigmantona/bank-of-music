@@ -56,6 +56,7 @@ do
 done
 
 cp "$repo_dir/assets/bom-header-logo.png" "$output_dir/assets/bom-header-logo.png"
+cp "$repo_dir/assets/bom-music-dna-mixtape.webp" "$output_dir/assets/bom-music-dna-mixtape.webp"
 cp "$repo_dir/assets/david-bowie-lightning.png" "$output_dir/assets/david-bowie-lightning.png"
 cp "$repo_dir/assets/rolling-stones-easter-egg.png" "$output_dir/assets/rolling-stones-easter-egg.png"
 mkdir -p "$output_dir/assets/game-share"

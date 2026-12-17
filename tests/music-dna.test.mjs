@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 
 const require = createRequire(import.meta.url);
-const { normalizeRatings, summarize, identity, rankGroups, loadRatings } = require("../bom-music-dna.js");
+const { normalizeRatings, summarize, identity, mixtapeInsights, rankGroups, loadRatings } = require("../bom-music-dna.js");
 const read = (file) => readFileSync(new URL("../" + file, import.meta.url), "utf8");
 
 function row(overrides = {}) {
@@ -50,6 +50,47 @@ test("DNA groups stable artist IDs and keeps unverified joint and conflicting cr
     [["simon & garfunkel", 1], ["artist-1", 2], ["artist-2", 1], ["", 1]]);
   assert.equal(rankGroups(artists, "count", 2)[0].key, "artist-1");
   assert.equal(rankGroups(artists, "average", 1)[0].key, "artist-2");
+});
+
+test("Mixtape identity and stories expose the saved ratings that support their claims", () => {
+  const make = (index, options = {}) => row({
+    rating_id: String(index),
+    item_id: String(index),
+    canonical_id: "sample-" + index,
+    artist_id: "artist-" + index,
+    artist: "Artist " + index,
+    release_year: 1955 + (index % 8) * 10,
+    ...options
+  });
+  const sparse = normalizeRatings([make(1)]);
+  const early = identity(sparse, summarize(sparse));
+  assert.match(early.detail, /^1 rating in/);
+  assert.equal(early.evidence.length, 1);
+  assert.deepEqual(mixtapeInsights([], summarize([])), []);
+
+  const loyal = normalizeRatings(Array.from({ length: 12 }, (_, index) => make(index + 1,
+    index < 5 ? { artist_id: "headline", artist: "First Artist" } : {})));
+  const profile = identity(loyal, summarize(loyal));
+  assert.equal(profile.title, "Artist loyalist");
+  assert.match(profile.detail, /5 of your 12 ratings/);
+  assert(profile.evidence.every((rating) => rating.artistKey === "headline"));
+  assert.equal(profile.evidence.length, 5);
+
+  const concentrated = normalizeRatings(Array.from({ length: 10 }, (_, index) => make(index + 1,
+    index < 6 ? { release_year: 1989 } : { release_year: 2001 })));
+  const childhood = identity(concentrated, summarize(concentrated));
+  assert.equal(childhood.title, "Decade devotee");
+  assert.equal(childhood.evidence.length, 6);
+  assert(childhood.evidence.every((rating) => rating.decade === "1980s"));
+
+  const tied = normalizeRatings([make(1, { release_year: 1989 }), make(2, { release_year: 1999 })]);
+  const overview = mixtapeInsights(tied, summarize(tied));
+  assert.equal(overview[0].section, "Decade DNA");
+  assert.match(overview[0].detail, /1980s and 1990s each account for 1 rating/);
+  assert.equal(overview[1].section, "Artist DNA");
+  assert.match(overview[1].title, /shared top spot/);
+  const missing = normalizeRatings([make(1, { release_year: null, artist: null, artist_id: null, first_rated_at: null })]);
+  assert.deepEqual(mixtapeInsights(missing, summarize(missing)).map((entry) => entry.section), ["Rating personality"]);
 });
 
 test("load never returns partial scores or renders a stale member's late response", async () => {
@@ -113,6 +154,12 @@ test("account menus lazy-load DNA, and the private view has no sharing, persiste
   assert.match(source, /node\.textContent = text/);
   assert.match(source, /view\.controller\.abort\(\);\s+view\.dialog\.replaceChildren\(\)/);
   assert.doesNotMatch(source, /innerHTML|insertAdjacentHTML|\b(?:localStorage|sessionStorage|indexedDB|sendBeacon|fetch|history)\b|\.channel\(|http[s]?:\/\//);
+  const styles = read("bom-music-dna.css");
+  assert.deepEqual(Array.from(styles.matchAll(/url\("([^"]+)"\)/g), (match) => match[1]),
+    ["assets/bom-music-dna-mixtape.webp"]);
+  assert.deepEqual(readFileSync(new URL("../public/assets/bom-music-dna-mixtape.webp", import.meta.url)),
+    readFileSync(new URL("../assets/bom-music-dna-mixtape.webp", import.meta.url)));
+  assert.doesNotMatch(source, /artwork_url|cover_art_url|custom_cover/);
   for (const asset of ["bom-music-dna.js", "bom-music-dna.css"]) {
     assert.equal(read("public/" + asset), read(asset));
   }
