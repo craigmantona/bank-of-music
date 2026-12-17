@@ -29,6 +29,8 @@ for file in \
   bom-foundation.js \
   bom-password-recovery.js \
   bom-ratings.js \
+  bom-music-dna.js \
+  bom-music-dna.css \
   bom-search.js \
   bom-apple-music-playlist.js \
   bom-spotify-playlist.js \
@@ -54,6 +56,7 @@ do
 done
 
 cp "$repo_dir/assets/bom-header-logo.png" "$output_dir/assets/bom-header-logo.png"
+cp "$repo_dir/assets/bom-music-dna-mixtape.webp" "$output_dir/assets/bom-music-dna-mixtape.webp"
 cp "$repo_dir/assets/david-bowie-lightning.png" "$output_dir/assets/david-bowie-lightning.png"
 cp "$repo_dir/assets/rolling-stones-easter-egg.png" "$output_dir/assets/rolling-stones-easter-egg.png"
 mkdir -p "$output_dir/assets/game-share"

@@ -176,6 +176,7 @@
     menu.innerHTML = `
       <div class="bom-v1-menu-header"><strong>${escapeHtml(state.displayName)}</strong><small>${state.authenticated ? "Bank of Music account" : "Sign in to rate music"}</small></div>
       ${state.authenticated ? '<button type="button" data-bom-account="profile">Profile</button>' : '<button type="button" data-bom-account="signin">Sign in</button>'}
+      ${state.canOpenMusicDna ? '<button type="button" data-bom-account="music-dna">My Music DNA</button>' : ""}
       <button type="button" data-bom-account="spotify">Spotify Sync</button>
       ${state.isAdmin ? '<button type="button" data-bom-account="admin">Admin</button>' : ""}
       ${state.isAdmin ? '<button type="button" data-bom-account="game-preview">Private game preview</button>' : ""}
@@ -235,7 +236,8 @@
   menu.addEventListener("click", async (event) => {
     const action = event.target.closest("[data-bom-account]")?.dataset.bomAccount;
     if (!action || !bridge()) return;
-    closeMenu();
+    closeMenu({ restoreFocus: action === "music-dna" });
+    if (action === "music-dna") await bridge().showMusicDna();
     if (action === "profile") await bridge().showProfile();
     if (action === "spotify") await bridge().showSpotify();
     if (action === "logout") await bridge().logout();
