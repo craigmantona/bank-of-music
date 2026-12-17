@@ -29,6 +29,8 @@ for file in \
   bom-foundation.js \
   bom-password-recovery.js \
   bom-ratings.js \
+  bom-music-dna.js \
+  bom-music-dna.css \
   bom-search.js \
   bom-apple-music-playlist.js \
   bom-spotify-playlist.js \

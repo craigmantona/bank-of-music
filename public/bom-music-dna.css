@@ -1,0 +1,165 @@
+.bom-dna {
+  --dna-text: #f4f1e9;
+  --dna-muted: #bfc6ba;
+  --dna-accent: #d9e9b3;
+  --dna-line: #4a5347;
+  --dna-base: #1a1e19;
+  --dna-panel: #222923;
+  box-sizing: border-box;
+  inline-size: min(67rem, calc(100% - 2rem));
+  max-inline-size: none;
+  max-block-size: min(90vh, 58rem);
+  max-block-size: min(90dvh, 58rem);
+  margin: auto;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  border: 1px solid var(--dna-line);
+  border-radius: 1.25rem;
+  color: var(--dna-text);
+  background: var(--dna-base);
+  font: 1rem/1.5 "BOM Manrope", system-ui, sans-serif;
+  color-scheme: dark;
+}
+
+.bom-dna::backdrop { background: #090c09cc; }
+.bom-dna [hidden] { display: none !important; }
+.bom-dna :is(h2, h3, p) { margin: 0; color: inherit; }
+.bom-dna button, .bom-dna select {
+  min-block-size: 44px;
+  min-inline-size: 44px;
+  margin: 0;
+  border: 1px solid var(--dna-line);
+  border-radius: .6rem;
+  padding: .5rem .75rem;
+  color: var(--dna-text);
+  background: var(--dna-panel);
+  box-shadow: none;
+  font: inherit;
+}
+.bom-dna button:hover { transform: none; border-color: var(--dna-accent); }
+.bom-dna button:disabled { cursor: default; border-color: var(--dna-line); }
+.bom-dna :focus-visible { outline: 2px solid var(--dna-accent); outline-offset: 3px; }
+.bom-dna .dna-header {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .5rem 1rem;
+  padding: .85rem clamp(.9rem, 4vw, 1.75rem);
+  border-block-end: 1px solid var(--dna-line);
+  background: var(--dna-base);
+}
+.bom-dna .dna-header h2 { font-size: clamp(1.2rem, 3vw, 1.65rem); }
+.bom-dna .dna-actions { display: flex; flex-wrap: wrap; gap: .45rem; }
+.bom-dna .dna-dashboard,
+.bom-dna .dna-details { padding: clamp(.9rem, 4vw, 1.75rem); }
+.bom-dna .dna-details { scroll-margin-block-start: 6rem; }
+.bom-dna .dna-loading { padding: 1.75rem; }
+.bom-dna .dna-identity {
+  padding: clamp(1rem, 5vw, 2.6rem);
+  border: 1px solid var(--dna-line);
+  border-radius: .9rem;
+  background: linear-gradient(128deg, #2a3830 10%, #243123 68%, #354128);
+}
+.bom-dna .dna-identity h3 {
+  margin: .35rem 0 .55rem;
+  font-size: clamp(1.65rem, 5vw, 3.05rem);
+  line-height: 1.12;
+  letter-spacing: -.04em;
+  overflow-wrap: anywhere;
+}
+.bom-dna .dna-identity p { max-inline-size: 62ch; overflow-wrap: anywhere; }
+.bom-dna .dna-eyebrow { color: var(--dna-accent); font-size: .875rem; }
+.bom-dna .dna-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .6rem;
+  margin-block: .75rem 1.4rem;
+}
+.bom-dna .dna-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.bom-dna .dna-stat b { color: var(--dna-accent); font-size: clamp(1.15rem, 3vw, 1.85rem); line-height: 1.15; }
+.bom-dna .dna-stat span { color: var(--dna-muted); font-size: .875rem; }
+.bom-dna .dna-filters { display: flex; flex-wrap: wrap; gap: .7rem; }
+.bom-dna .dna-field { flex: 1 1 10rem; display: grid; gap: .2rem; font-size: .875rem; color: var(--dna-muted); }
+.bom-dna .dna-field select { inline-size: 100%; }
+.bom-dna .dna-muted { color: var(--dna-muted); font-size: .875rem; overflow-wrap: anywhere; }
+.bom-dna .dna-filter-status { margin-block: .65rem .95rem; }
+.bom-dna .dna-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: .8rem;
+}
+.bom-dna .dna-panel {
+  display: grid;
+  gap: .6rem;
+  padding: .9rem;
+  border: 1px solid var(--dna-line);
+  border-radius: .85rem;
+  background: var(--dna-panel);
+}
+.bom-dna .dna-panel > .dna-control { justify-self: start; }
+.bom-dna .dna-panel h3 { font-size: 1.18rem; }
+.bom-dna .dna-bars { display: grid; gap: .4rem; }
+.bom-dna .dna-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  column-gap: .65rem;
+  row-gap: .25rem;
+  align-items: center;
+  text-align: start;
+  background: var(--dna-base);
+  font-size: .9rem;
+}
+.bom-dna .dna-bar-label { overflow-wrap: anywhere; }
+.bom-dna .dna-bar-count { color: var(--dna-muted); white-space: nowrap; }
+.bom-dna .dna-score { color: var(--dna-accent); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.bom-dna .dna-meter {
+  display: block;
+  grid-column: 1 / -1;
+  block-size: .3rem;
+  overflow: hidden;
+  border-radius: 1rem;
+  background: #3e493b;
+}
+.bom-dna .dna-meter span { display: block; block-size: 100%; background: #acd698; border-radius: inherit; }
+.bom-dna .dna-detail-title { margin-block: 1rem .15rem; font-size: clamp(1.35rem, 4vw, 2rem); overflow-wrap: anywhere; }
+.bom-dna .dna-results { display: grid; margin: .85rem 0; padding: 0; list-style: none; }
+.bom-dna .dna-result {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1rem;
+  align-items: center;
+  padding-block: .7rem;
+  border-block-end: 1px solid var(--dna-line);
+  overflow-wrap: anywhere;
+}
+.bom-dna .dna-result span { display: block; }
+@media (max-width: 42rem) {
+  .bom-dna {
+    inline-size: 100%;
+    block-size: 100%;
+    max-block-size: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    scrollbar-gutter: auto;
+    padding-block-end: env(safe-area-inset-bottom, 0px);
+  }
+  .bom-dna .dna-header { padding-block-start: max(.65rem, env(safe-area-inset-top)); }
+  .bom-dna .dna-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 23rem) {
+  .bom-dna .dna-bar { column-gap: .35rem; padding-inline: .5rem; }
+}

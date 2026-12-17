@@ -1395,6 +1395,7 @@ window.BOMPresentationBridge = Object.freeze({
   submitDailyChallenge: (mode, answers) => submitDailyChallenge(mode, answers),
   startDailyChallenge: (mode, challengeDate) => startDailyChallenge(mode, challengeDate),
   showGamePreview: () => openGamePreview(),
+  showMusicDna: () => openMyMusicDna(),
   loadGamePreviewPool: (mode, seed) => loadGamePreviewPool(mode, seed),
   showBondSpecial: () => openBondSpecial(),
   showChristmasSpecial: () => openChristmasSpecial(),
@@ -1625,6 +1626,7 @@ window.BOMPresentationBridge = Object.freeze({
   getState: () => ({
     authenticated: Boolean(currentUser),
     displayName: getUserDisplayName(),
+    canOpenMusicDna: Boolean(currentUser && !currentUser.is_anonymous),
     isAdmin: Boolean(isAdmin),
     currentSectionId,
     spotifyConnected: spotifyConnectionState
@@ -2777,6 +2779,46 @@ function hideUserProfile() {
 
 }
 
+let myMusicDnaAssets;
+let myMusicDnaPageGeneration = 0;
+
+async function openMyMusicDna() {
+  if (!currentUser || currentUser.is_anonymous) return;
+  const session = capturePrivateSession();
+  const pageGeneration = ++myMusicDnaPageGeneration;
+  if (!myMusicDnaAssets) {
+    // Keep the feature off the network until a member opens it.
+    const script = document.createElement("script");
+    script.src = "bom-music-dna.js?v=1";
+    const styles = document.createElement("link");
+    styles.rel = "stylesheet";
+    styles.href = "bom-music-dna.css?v=1";
+    myMusicDnaAssets = Promise.all([script, styles].map((asset) => new Promise((resolve, reject) => {
+      asset.addEventListener("load", resolve, { once: true });
+      asset.addEventListener("error", reject, { once: true });
+      document.head.append(asset);
+    }))).catch((error) => {
+      script.remove();
+      styles.remove();
+      myMusicDnaAssets = null;
+      throw error;
+    });
+  }
+  const isCurrent = () => pageGeneration === myMusicDnaPageGeneration
+    && isPrivateSessionCurrent(session) && !currentUser?.is_anonymous;
+  try {
+    await myMusicDnaAssets;
+    if (isCurrent()) window.BOMMusicDna.open({ client: supabaseClient, isCurrent });
+  } catch {
+    if (isCurrent()) window.alert("My Music DNA couldn’t open. Please try again.");
+  }
+}
+
+window.addEventListener("pagehide", () => {
+  myMusicDnaPageGeneration += 1;
+  window.BOMMusicDna?.close();
+});
+
 function showUserAccountMenu() {
   if (!currentUser) return;
 
@@ -2807,6 +2849,8 @@ function showUserAccountMenu() {
       👤 My profile
     </button>
 
+    ${currentUser.is_anonymous ? "" : '<button type="button" id="accountMusicDnaBtn">My Music DNA</button>'}
+
     <button type="button" id="accountSettingsBtn">
       ⚙️ Account settings
     </button>
@@ -2836,6 +2880,12 @@ function showUserAccountMenu() {
       menu.remove();
       await showUserProfile();
     });
+
+  menu.querySelector("#accountMusicDnaBtn")?.addEventListener("click", () => {
+    menu.remove();
+    handleButton?.focus();
+    void openMyMusicDna();
+  });
 
   document
     .getElementById("accountSettingsBtn")
@@ -4244,6 +4294,7 @@ function purgePrivateSessionUI() {
 }
 
 function invalidatePrivateSessionState() {
+  window.BOMMusicDna?.close();
   artistRenderGeneration += 1;
   renderSelectedItem.generation = (renderSelectedItem.generation || 0) + 1;
   allAlbumRatings = [];
