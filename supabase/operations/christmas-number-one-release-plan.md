@@ -21,6 +21,7 @@ Feature Management controls Christmas Top 100, Christmas Number 1 and the James 
 
 - Voting opens on 1 December at 00:00 and closes when 21 December begins in Europe/London. The final voting minute is 20 December at 23:59. The database clock applies these dates even when activation takes place late.
 - Reveal eligibility begins on 24 December at 00:00 UK time. After voting closes, review the official standings in Admin. When first place remains tied under the year’s rule, choose one of the remaining joint leaders and record a reason of at least 20 characters with separate approval.
+- Before approving the reveal, confirm the public vote-count privacy migration and reviewed frontend are deployed. Public result and annual archive APIs omit counts below five (including low turnout); Admin retains exact official results. Verify the 4/5 boundary, a hidden count on the winner and ranking, and preserved archived snapshots. Lower-rank ties and ranking remain visible without exact low counts.
 - With explicit reveal approval, choose **Approve Christmas Eve reveal**. Verify the winner, top 10 and annual archive from a member session at or after the reveal time. The published snapshot is permanent.
 - **Archived** opens the published annual winners and results as read-only, including after year rollover. Rating collection archives show read-only catalogue and community data.
 
