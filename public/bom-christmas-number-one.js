@@ -125,12 +125,17 @@
       : `<p>${caption}. The contribution tie-break was unnecessary.</p>`;
   }
 
+  function publicVoteLabel(row) {
+    const votes = row?.votes;
+    return Number.isInteger(votes) && votes >= 5 ? `${number(votes)} votes` : "";
+  }
+
   function renderReveal(results, { preview = false } = {}) {
     if (results?.publicationBlocked) {
       if (["pending", "invalid"].includes(results.contributionSnapshotStatus)) {
         return '<section class="bom-cno-reveal is-blocked"><h3>Awaiting a valid voting-cutoff snapshot</h3><p>Reveal approval is blocked.</p></section>';
       }
-      const leaders = (results.leaderTie || []).map(candidate => `<li><strong>${esc(candidate.title)}</strong><span>${esc(candidate.artist)} · ${number(candidate.votes)} votes</span></li>`).join("");
+      const leaders = (results.leaderTie || []).map(candidate => `<li><strong>${esc(candidate.title)}</strong><span>${esc(candidate.artist)}${publicVoteLabel(candidate) ? ` · ${publicVoteLabel(candidate)}` : ""}</span></li>`).join("");
       return `<section class="bom-cno-reveal is-blocked" aria-labelledby="bomCnoRevealTitle">
         <p>WINNER ANNOUNCEMENT ${preview ? "PREVIEW" : ""}</p><h3 id="bomCnoRevealTitle" tabindex="-1">First place is tied</h3>
         <p>No single Christmas Number 1 can be published until an administrator records a documented tie resolution.</p><ul>${leaders}</ul>
@@ -138,12 +143,13 @@
       </section>`;
     }
     if (!results?.winner) return `<section class="bom-cno-reveal"><p>WINNER ANNOUNCEMENT ${preview ? "PREVIEW" : ""}</p><h3>Awaiting votes</h3><p>The Christmas Number 1 feature will appear here after the approved Christmas Eve reveal.</p></section>`;
+    const winnerDetail = [publicVoteLabel(results.winner), results.winner.tieResolved ? "selected after a documented first-place tie resolution" : results.winner.contributionTieBreak ? "won the member-contribution tie-break" : ""].filter(Boolean).join(" · ");
     return `<section class="bom-cno-reveal" aria-labelledby="bomCnoRevealTitle">
       <p>THE BANK OF MUSIC · CHRISTMAS NUMBER 1 ${esc(results.year)}</p>
       <div class="bom-cno-winner-mark" aria-hidden="true">1</div><h3 id="bomCnoRevealTitle" tabindex="-1">${esc(results.winner.title)}</h3><h4>${esc(results.winner.artist)}</h4>
-      <p>${number(results.winner.votes)} vote${Number(results.winner.votes) === 1 ? "" : "s"}${results.winner.tieResolved ? " · selected after a documented first-place tie resolution" : results.winner.contributionTieBreak ? " · won the member-contribution tie-break" : ""}</p>
+      ${winnerDetail ? `<p>${winnerDetail}</p>` : ""}
       ${spotifyLink(results.winner)}
-      <div class="bom-cno-countdown-list"><h4>The festive top 10</h4><ol reversed start="10">${[...(results.ranking || []).slice(0, 10)].reverse().map(row => `<li><span>${esc(row.title)}</span><small>${esc(row.artist)} · ${number(row.votes)} votes${row.isTied ? row.voteRank === 1 ? " · tied on votes" : " · tied; ordered title A–Z" : ""}</small></li>`).join("")}</ol></div>
+      <div class="bom-cno-countdown-list"><h4>The festive top 10</h4><ol reversed start="10">${[...(results.ranking || []).slice(0, 10)].reverse().map(row => `<li><span>${esc(row.title)}</span><small>${esc(row.artist)}${publicVoteLabel(row) ? ` · ${publicVoteLabel(row)}` : ""}${row.isTied ? row.voteRank === 1 ? " · tied on votes" : " · tied; ordered title A–Z" : ""}</small></li>`).join("")}</ol><p>Vote counts are shown only for songs receiving at least five votes.</p></div>
     </section>`;
   }
 
