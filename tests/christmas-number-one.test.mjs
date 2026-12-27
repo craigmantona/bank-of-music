@@ -28,7 +28,7 @@ test("the new vote is default-off and has no public navigation or automatic Dece
   assert.match(app, /memberFeatureMode\("christmas-number-one"\) !== "live"/);
   assert.match(app, /competition\.data\?\.votingApproved/);
   assert.match(app, /BOM_DISABLE_OPTIONAL_EDGE_ADMIN_TOOLS !== true/);
-  assert.match(app, /script\.src = "bom-christmas-number-one\.js\?v=6"/);
+  assert.match(app, /script\.src = "bom-christmas-number-one\.js\?v=7"/);
   assert.match(app, /style\.href = "bom-christmas-number-one\.css\?v=5"/);
   assert.equal(/<script[^>]+bom-christmas-number-one\.js/.test(html), false);
 });
@@ -274,4 +274,17 @@ test("member voting explains the proposed rule before activation and keeps the A
   await ui.openPublic("live");
   assert.match(dialog.innerHTML, /If songs tie for first/);
   assert.doesNotMatch(dialog.innerHTML, /pending approval|Hidden candidate|123456/);
+});
+
+test("public reveal hides exact counts below five, including the winner and zero-vote rows", () => {
+  const ui = clientHelpers();
+  const ranking = [0,1,4,5,7].map((votes, i) => ({title: "Sample track " + i, artist:"Sample artist",votes,position:i+1}));
+  const html = ui.renderReveal({year:2026,winner:{...ranking[1],contributionTieBreak:true},ranking});
+  assert.doesNotMatch(html,/\b(?:0|1|2|3|4) votes?\b/);
+  assert.match(html,/5 votes/);
+  assert.match(html,/7 votes/);
+  assert.match(html,/won the member-contribution tie-break/);
+  assert.match(html,/Vote counts are shown only for songs receiving at least five votes/);
+  const redacted = ui.renderReveal({year:2026,winner:{title:"Private count",artist:"Artist"},ranking:[{title:"No count",artist:"Artist"}]});
+  assert.doesNotMatch(redacted,/undefined votes|NaN votes|0 votes/);
 });

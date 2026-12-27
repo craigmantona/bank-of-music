@@ -378,3 +378,62 @@ test("concurrent ballot and rating writes are settled before the cutoff snapshot
   assert.deepEqual(official.contributionCalculation.leaders.map(row => [row.votes, row.songRatings, row.albumRatings]),
     [[1,2,0],[1,0,0]]);
 });
+
+test("public results and archive omit counts below five without changing snapshots or Admin results", async t => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  for (const sql of setup) await db.exec(sql);
+  const migrationSql = read("../migrations/20261224091359_christmas_public_vote_count_privacy.sql");
+  const original = {year:2027, turnout:2, ranking:[
+    {id:songA,title:"Sample winner",votes:1,position:1,voteRank:1,isTied:true},
+    {id:songB,title:"Sample runner-up",votes:1,position:2,voteRank:1,isTied:true},
+    {id:songC,title:"Sample zero",votes:0,position:3,voteRank:2,isTied:false}
+  ], winner:{id:songA,title:"Sample winner",votes:1,contributionTieBreak:true},leaderTie:[]};
+  const boundary = {year:2028, turnout:9, winner:{id:songA,title:"Sample five",votes:5},
+    ranking:[{id:songA,votes:5,position:1},{id:songB,votes:4,position:2}],leaderTie:[]};
+  for (const snapshot of [original,boundary]) {
+    await db.query(`insert into public.christmas_number_one_years(year,voting_approved_at,voting_approved_by,reveal_approved_at,reveal_approved_by,result_snapshot)
+      values ($1::smallint,make_timestamptz($1::smallint,12,1,0,0,0,'UTC'),$2,make_timestamptz($1::smallint,12,24,0,0,0,'UTC'),$2,$3::jsonb)`,
+      [snapshot.year,admin,JSON.stringify(snapshot)]);
+  }
+  await db.exec(migrationSql);
+  await db.exec(setClock("2028-12-24T10:00:00Z"));
+  const readAs = async (role, sql) => {
+    await db.exec(`set role ${role};`);
+    try { return (await db.query(sql)).rows[0].result; }
+    finally { await db.exec("reset role"); }
+  };
+  for (const role of ["anon","authenticated"]) {
+    const reduced = (await readAs(role, publicState(2027))).results;
+    assert.equal(reduced.winner.title, original.winner.title);
+    assert.equal(reduced.winner.contributionTieBreak,true);
+    assert.equal("votes" in reduced.winner,false);
+    assert.equal("turnout" in reduced,false);
+    assert.deepEqual(reduced.ranking.map(row => row.position),[1,2,3]);
+    assert.ok(reduced.ranking.every(row => !("votes" in row)));
+    const above = (await readAs(role, publicState(2028))).results;
+    assert.equal(above.turnout,9);
+    assert.equal(above.winner.votes,5);
+    assert.equal(above.ranking[0].votes,5);
+    assert.equal("votes" in above.ranking[1],false);
+    const archive = await readAs(role,"select public.get_bom_christmas_number_one_archive() result");
+    assert.equal(archive.find(row => row.year===2028).votes,5);
+    assert.equal("votes" in archive.find(row => row.year===2027),false);
+    const pending = await readAs(role,publicState(2026));
+    assert.equal(pending.results,null);
+  }
+  const stored = await db.query("select result_snapshot from public.christmas_number_one_years where year=2027");
+  assert.deepEqual(stored.rows[0].result_snapshot,original);
+  await db.exec(setRole(admin));
+  const official = (await db.query(result(2026))).rows[0].result;
+  assert.equal(official.turnout,1);
+  assert.equal(official.ranking[0].votes,1);
+  await db.exec('reset role; reset "request.jwt.claim.sub";');
+  await db.exec("update public.feature_settings set state='archived' where feature_key='christmas-number-one'");
+  const archived = await readAs("anon",publicState(2027));
+  assert.equal(archived.phase,"revealed");
+  assert.equal("votes" in archived.results.winner,false);
+  await db.exec("update public.feature_settings set state='hidden' where feature_key='christmas-number-one'");
+  assert.deepEqual(await readAs("anon","select public.get_bom_christmas_number_one_archive() result"),[]);
+  assert.equal((await db.query("select has_function_privilege('anon','private.christmas_public_result_counts(jsonb)','EXECUTE') as access")).rows[0].access,false);
+});
