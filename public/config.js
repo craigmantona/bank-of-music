@@ -5,6 +5,8 @@ window.TURNSTILE_SITE_KEY = "0x4AAAAAAFEfDlTfnkFhNW80";
 window.LASTFM_API_KEY = "c88cf73114dbd066e2a1fd7af3f8296d";
 window.SPOTIFY_CLIENT_ID = "a7cb70fbe6a0427f8a2153414a9528d3";
 
+window.BOM_ACHIEVEMENT_REALTIME = false; // Opt in separately after managed Realtime verification.
+
 /* Private preview: enable only after the rating pool has been approved. */
 window.BOM_HIGHER_LOWER_FEATURE = Object.freeze({
   enabled: false,
