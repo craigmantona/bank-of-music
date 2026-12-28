@@ -904,9 +904,9 @@
 }
 .bom-vinyl-disc {
   position: absolute; inset: 0; border-radius: 50%;
-  background: conic-gradient(from 25deg, transparent 0deg, #ffffff20 28deg, transparent 57deg, transparent 170deg, #ffffff16 195deg, transparent 220deg),
-    repeating-radial-gradient(circle, #121415 0 2px, #202324 3px 4px, #0c0e0f 5px 6px);
-  box-shadow: 2px 4px 15px rgba(0,0,0,.5);
+  background: conic-gradient(from 25deg, transparent 0deg, #fff5d880 28deg, transparent 57deg, transparent 170deg, #fff5d850 195deg, transparent 220deg),
+    repeating-radial-gradient(circle, #d9b777 0 2px, #b48648 3px 4px, #e6c990 5px 6px);
+  box-shadow: inset 0 0 0 1px #f4ddb0, 2px 4px 15px rgba(0,0,0,.5);
   animation: bom-vinyl-spin 5s linear infinite;
 }
 .bom-vinyl-disc::after {
