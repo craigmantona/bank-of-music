@@ -12,6 +12,40 @@
     return `<img class="bom-v1-album-artwork" src="${escapeHtml(model.artworkUrl)}" alt="${escapeHtml(model.title)} cover" decoding="async" fetchpriority="high">`;
   }
 
+  function renderLoading(model) {
+    const title = escapeHtml(model.title || "Album");
+    const cover = model.artworkUrl
+      ? `<img class="bom-vinyl-cover-image" src="${escapeHtml(model.artworkUrl)}" alt="${title} cover" decoding="async" fetchpriority="high">`
+      : "";
+    return `<article class="bom-v1-album bom-vinyl-reveal">
+      <div class="bom-v1-album-back">${model.backControlHtml || ""}</div>
+      <section class="bom-v1-album-hero bom-vinyl-hero">
+        <div class="bom-vinyl-stage">
+          <div class="bom-vinyl-record" aria-hidden="true"><div class="bom-vinyl-disc"></div></div>
+          <div class="bom-vinyl-sleeve">
+            <div class="bom-vinyl-placeholder" aria-hidden="true"><span>bom</span></div>
+            ${cover}
+          </div>
+        </div>
+        <div class="bom-v1-album-identity">
+          <h1 tabindex="-1">${title}</h1>
+          <div class="bom-v1-album-artist">${escapeHtml(model.artist || "")}</div>
+          <p class="bom-vinyl-status" role="status">Getting your album ready…</p>
+          <div class="bom-vinyl-messages" aria-hidden="true">
+            <span>Dropping the needle…</span>
+            <span>Getting the tracks lined up…</span>
+            <span>Digging through the record collection…</span>
+          </div>
+        </div>
+      </section>
+    </article>`;
+  }
+
+  // A missing provider cover must leave the sleeve intact, not a broken image.
+  document.addEventListener("error", (event) => {
+    if (event.target?.classList?.contains("bom-vinyl-cover-image")) event.target.hidden = true;
+  }, true);
+
   function duration(value) {
     if (!Number.isFinite(value) || value <= 0) return "";
     const seconds = Math.round(value / 1000);
@@ -129,5 +163,5 @@
     });
   });
 
-  window.BOMAlbumUI = Object.freeze({ render, renderReviews, renderRecommendations, formatReleaseDate, formatDuration: duration });
+  window.BOMAlbumUI = Object.freeze({ render, renderLoading, renderReviews, renderRecommendations, formatReleaseDate, formatDuration: duration });
 })();

@@ -887,6 +887,48 @@
 .bom-shell-v1 .bom-v1-album-artwork-missing span { display: block; color: var(--bom-v1-accent); font-size: clamp(52px, 8vw, 100px); font-weight: 800; letter-spacing: -.08em; }
 .bom-shell-v1 .bom-v1-album-artwork-missing small { display: block; margin-top: 12px; }
 
+/* Vinyl Reveal: the sleeve stays still, the record slides out and spins. */
+.bom-vinyl-reveal .bom-vinyl-hero { align-items: center; }
+.bom-vinyl-stage { position: relative; width: min(100%, 520px); aspect-ratio: 1.28; isolation: isolate; }
+.bom-vinyl-sleeve {
+  position: absolute; inset: 0 auto 0 0; width: 78%; overflow: hidden;
+  background: var(--bom-v1-surface, #23262a); border-radius: 3px;
+  box-shadow: 5px 14px 35px rgba(0,0,0,.45);
+}
+.bom-vinyl-placeholder { position: absolute; inset: 0; display: grid; place-items: center; background: linear-gradient(145deg,#353b38,#161918); color: var(--bom-v1-accent,#c6d8a4); font-size: clamp(44px,10vw,84px); font-weight: 800; letter-spacing: -.08em; }
+.bom-vinyl-cover-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.bom-vinyl-cover-image[hidden] { display: none; }
+.bom-vinyl-record {
+  position: absolute; top: 3%; right: 0; width: 74%; aspect-ratio: 1;
+  animation: bom-vinyl-slide .5s ease-out both;
+}
+.bom-vinyl-disc {
+  position: absolute; inset: 0; border-radius: 50%;
+  background: conic-gradient(from 25deg, transparent 0deg, #ffffff20 28deg, transparent 57deg, transparent 170deg, #ffffff16 195deg, transparent 220deg),
+    repeating-radial-gradient(circle, #121415 0 2px, #202324 3px 4px, #0c0e0f 5px 6px);
+  box-shadow: 2px 4px 15px rgba(0,0,0,.5);
+  animation: bom-vinyl-spin 5s linear infinite;
+}
+.bom-vinyl-disc::after {
+  content: ""; position: absolute; inset: 32%; border-radius: 50%;
+  background: radial-gradient(circle, #111 0 5%, #a9af99 6% 8%, transparent 9%),
+    conic-gradient(#b8c0a7,#616858,#d5dacb,#b8c0a7);
+}
+.bom-vinyl-status { margin: 28px 0 8px; font-weight: 600; font-size: 18px; }
+.bom-vinyl-messages { display: grid; color: var(--bom-v1-muted); font-size: 14px; }
+.bom-vinyl-messages span { grid-area: 1 / 1; opacity: 0; animation: bom-vinyl-message 12s infinite; }
+.bom-vinyl-messages span:nth-child(2) { animation-delay: 4s; }
+.bom-vinyl-messages span:nth-child(3) { animation-delay: 8s; }
+.bom-vinyl-tracks-ready { animation: bom-vinyl-tracks-in .25s ease-out both; }
+@keyframes bom-vinyl-slide { from { transform: translateX(-25%); } to { transform: translateX(0); } }
+@keyframes bom-vinyl-spin { to { transform: rotate(360deg); } }
+@keyframes bom-vinyl-message { 0%, 31% { opacity: 1; } 33%, 100% { opacity: 0; } }
+@keyframes bom-vinyl-tracks-in { from { opacity: .45; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .bom-vinyl-record, .bom-vinyl-disc, .bom-vinyl-messages span, .bom-vinyl-tracks-ready { animation: none; }
+  .bom-vinyl-messages span:first-child { opacity: 1; }
+}
+
 .bom-shell-v1 .bom-v1-album-kind { margin-bottom: 12px; color: var(--bom-v1-accent); font-size: 12px; font-weight: 600; letter-spacing: .13em; text-transform: uppercase; }
 .bom-shell-v1 .bom-v1-album h1 { max-width: 18ch; margin: 0; color: var(--bom-v1-text); font-size: clamp(44px, 5.5vw, 84px); font-weight: 600; letter-spacing: -.055em; line-height: .98; overflow-wrap: anywhere; }
 .bom-shell-v1 .bom-v1-album-artist { margin-top: 18px; font-size: clamp(20px, 2vw, 28px); }
