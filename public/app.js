@@ -9610,7 +9610,20 @@ async function renderStageOneAlbum(model, { isCurrent = () => true } = {}) {
   }
   if (!isCurrent()) return false;
   if (!window.BOMAlbumUI) throw new Error("Album presentation did not load");
+  const reveal = selectedItemDetail.querySelector(".bom-vinyl-reveal");
+  const restoreHeadingFocus = reveal?.querySelector("h1") === document.activeElement;
+  const restoreBackFocus = reveal?.querySelector("[data-back-to-previous]") === document.activeElement;
   selectedItemDetail.innerHTML = window.BOMAlbumUI.render(model);
+  if (reveal && model.tracks.length) {
+    selectedItemDetail.querySelector(".bom-v1-tracks-section")?.classList.add("bom-vinyl-tracks-ready");
+  }
+  if (restoreHeadingFocus) {
+    const heading = selectedItemDetail.querySelector("h1");
+    heading?.setAttribute("tabindex", "-1");
+    heading?.focus({ preventScroll: true });
+  } else if (restoreBackFocus) {
+    selectedItemDetail.querySelector("[data-back-to-previous]")?.focus({ preventScroll: true });
+  }
   selectedItemDetail.dataset.bomAlbumSource = model.albumId ? "production" : "external";
   performance.mark?.("bom-album-useful-content");
   updateStickyPlayer(selectedItem);
@@ -12451,6 +12464,27 @@ async function renderSelectedItem() {
   spotifyAlbumRenderRequestGeneration += 1;
   disposeSpotifyAlbumPlayer();
   const requestedItem = selectedItem;
+  const sameAlbumSelection = renderSelectedItem.previousSelection === requestedItem &&
+    renderSelectedItem.previousSessionGeneration === sessionSnapshot.generation;
+  renderSelectedItem.previousSelection = requestedItem;
+  renderSelectedItem.previousSessionGeneration = sessionSnapshot.generation;
+  const keepAlbumContent = sameAlbumSelection &&
+    selectedItemDetail.querySelector?.(".bom-v1-album:not(.bom-vinyl-reveal)");
+  const showAlbumPending = () => {
+    if (keepAlbumContent) return;
+    if (isStageOnePresentation() && window.BOMAlbumUI?.renderLoading) {
+      if (sameAlbumSelection && selectedItemDetail.querySelector?.(".bom-vinyl-reveal")) return;
+      selectedItemDetail.innerHTML = window.BOMAlbumUI.renderLoading({
+        title: requestedItem.title,
+        artist: requestedItem.artist,
+        artworkUrl: requestedItem.coverUrl || getAlbumArtworkUrl(requestedItem) || (requestedItem.releaseGroupId
+          ? `https://coverartarchive.org/release-group/${encodeURIComponent(requestedItem.releaseGroupId)}/front-250` : ""),
+        backControlHtml: buildSelectedBackButton()
+      });
+    } else {
+      renderLoadingSkeleton(selectedItemDetail, "detail");
+    }
+  };
 
   if (!selectedItem) {
 
@@ -12463,7 +12497,23 @@ async function renderSelectedItem() {
 
   let artistData = null;
   if (selectedItem.type === "album") {
-    await loadAlbumDetailData(selectedItem);
+    // Remote selections get an immediate identity and artwork, before any network await.
+    const knownAlbum = selectedItem.savedAlbumId || selectedItem.albumId ||
+      selectedItem.album_id || Number(selectedItem.id) > 0 ||
+      allAlbums.some(album => !album.is_deleted && albumIdentityMatches(album, selectedItem));
+    if (!knownAlbum) showAlbumPending();
+    try {
+      await loadAlbumDetailData(selectedItem);
+    } catch (error) {
+      if (!isPrivateSessionCurrent(sessionSnapshot) || selectedItem !== requestedItem ||
+          renderSelectedItem.generation !== renderGeneration) return;
+      if (!selectedItemDetail.querySelector?.(".bom-vinyl-reveal")) throw error;
+      selectedItemDetail.innerHTML = `<div class="bom-v1-album bom-v1-album-error">
+        ${buildSelectedBackButton()}
+        ${window.BOMUI.SectionState({ title: "Album details unavailable", message: "We could not load this album right now.", actionLabel: "Retry", action: "retry-album" })}
+      </div>`;
+      return;
+    }
   } else if (selectedItem.type === "artist") {
     artistData = await loadArtistDetailData(selectedItem);
   }
@@ -12652,8 +12702,8 @@ const yourRating = song.id ? getYourSongRating(song.id) : null;
 
     const albumSelection = selectedItem;
     const isCurrentAlbumRender = () =>
+      isPrivateSessionCurrent(sessionSnapshot) &&
       selectedItem === albumSelection && renderSelectedItem.generation === renderGeneration;
-    renderLoadingSkeleton(selectedItemDetail, "detail");
 
     try {
 
@@ -12926,12 +12976,18 @@ const yourRating = song.id ? getYourSongRating(song.id) : null;
         return;
       }
 
+      if (!selectedItemDetail.querySelector?.(".bom-vinyl-reveal")) {
+        if (immediatelySavedAlbum) renderLoadingSkeleton(selectedItemDetail, "detail");
+        else showAlbumPending();
+      }
+
       if (!albumSelection.externalId && albumSelection.releaseGroupId) {
 
         albumSelection.externalId = await fetchCanonicalReleaseForReleaseGroup(albumSelection.releaseGroupId);
 
       }
 
+      if (!isCurrentAlbumRender()) return;
       if (!albumSelection.externalId && albumSelection?.title && albumSelection?.artist) {
 		  const cleanTitle = normaliseCompare(albumSelection.title);
 const cleanArtist = normaliseCompare(albumSelection.artist);
@@ -12971,6 +13027,7 @@ if (!albumSelection.externalId) {
   console.warn("No MusicBrainz release found — showing fallback view");
 
   selectedItemDetail.innerHTML = `
+    ${buildSelectedBackButton()}
     <h3>${escapeHtml(albumSelection.title)}</h3>
     <p class="small">${escapeHtml(albumSelection.artist)}</p>
     ${currentUser
@@ -13002,12 +13059,12 @@ if (!albumSelection.externalId) {
 
       const albumLookupId = albumSelection.externalId || albumSelection.releaseGroupId || "";
 
-	  selectedItemDetail.innerHTML = `
-<div class="glass-card">
-    <h3>${escapeHtml(albumSelection.title)}</h3>
-    <p>Loading tracks...</p>
-</div>
-`;
+      // The same reveal stays mounted through release resolution and track loading.
+      if (!isStageOnePresentation()) {
+        selectedItemDetail.innerHTML = `<div class="glass-card">
+          <h3>${escapeHtml(albumSelection.title)}</h3><p>Loading tracks...</p>
+        </div>`;
+      }
 
 let detail = { media: [] };
 
@@ -13045,7 +13102,8 @@ if (albumLookupId) {
 
       let releaseGroupCover = "";
 
-if (releaseGroupId) {
+// The selected artwork already takes precedence; avoid a blocking, redundant HEAD.
+if (releaseGroupId && !albumSelection.coverUrl && !getAlbumArtworkUrl(immediatelySavedAlbum)) {
   if (releaseGroupCoverCache[releaseGroupId]) {
     releaseGroupCover = releaseGroupCoverCache[releaseGroupId];
   } else if (typeof fetchReleaseGroupCover === "function") {

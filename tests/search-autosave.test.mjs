@@ -310,3 +310,63 @@ test('legacy member detail retains the saved rating control and track retry duri
   assert.match(html, /data-bom-action="retry-album"/);
   assert.equal(h.invocations.length, 0);
 });
+
+test('Vinyl Reveal appears before the first lookup and reuses the selected cover without a HEAD request', async () => {
+  const h = harness();
+  const c = h.context;
+  let finishLookup, coverLookups = 0, loadingRenders = 0;
+  c.window.BOMAlbumUI = { renderLoading: model => {
+    loadingRenders++;
+    assert.equal(model.artworkUrl, c.selectedItem.coverUrl);
+    return '<article class="bom-vinyl-reveal">Loading</article>';
+  } };
+  c.selectedItemDetail.querySelector = selector =>
+    selector === '.bom-vinyl-reveal' && c.selectedItemDetail.innerHTML.includes('bom-vinyl-reveal') ? {} : null;
+  c.loadAlbumDetailData = () => new Promise(resolve => { finishLookup = resolve; });
+  c.fetchReleaseGroupCover = async () => { coverLookups++; return ''; };
+  const pending = c.renderSelectedItem();
+  assert.match(c.selectedItemDetail.innerHTML, /bom-vinyl-reveal/);
+  assert.equal(h.invocations.length, 0);
+  finishLookup(null);
+  await pending;
+  assert.equal(loadingRenders, 1);
+  assert.equal(coverLookups, 0);
+  assert.equal(c.model.tracks.length, 2);
+});
+
+test('saved albums bypass Vinyl Reveal, retaining the local track path', async () => {
+  const h = harness({ albums: [saved()], songs: [{ id: 20, album_id: 10, title: 'First Song' }] });
+  h.context.window.BOMAlbumUI = { renderLoading: () => { throw new Error('Unexpected animation'); } };
+  await h.context.renderSelectedItem();
+  assert.equal(h.context.model.albumId, 10);
+  assert.equal(h.fetches.length, 0);
+});
+
+test('unavailable album lookup replaces the reveal with a retry state', async () => {
+  const h = harness();
+  const c = h.context;
+  c.window.BOMAlbumUI = { renderLoading: () => '<article class="bom-vinyl-reveal">Loading</article>' };
+  c.window.BOMUI = { SectionState: model => model.title + ' — ' + model.actionLabel };
+  c.selectedItemDetail.querySelector = selector =>
+    selector === '.bom-vinyl-reveal' && c.selectedItemDetail.innerHTML.includes('bom-vinyl-reveal') ? {} : null;
+  c.loadAlbumDetailData = async () => { throw Error('Lookup unavailable'); };
+  await c.renderSelectedItem();
+  assert.match(c.selectedItemDetail.innerHTML, /Album details unavailable — Retry/);
+  assert.doesNotMatch(c.selectedItemDetail.innerHTML, /bom-vinyl-reveal/);
+  assert.equal(h.invocations.length, 0);
+});
+
+test('late lookup failure after changing selection cannot overwrite the next screen', async () => {
+  const h = harness();
+  const c = h.context;
+  c.window.BOMAlbumUI = { renderLoading: () => '<article class="bom-vinyl-reveal">Loading</article>' };
+  let rejectLookup;
+  c.loadAlbumDetailData = () => new Promise((_, reject) => { rejectLookup = reject; });
+  const opening = c.renderSelectedItem();
+  c.selectedItem = {type: 'artist', title: 'Next'};
+  c.selectedItemDetail.innerHTML = 'Next screen';
+  rejectLookup(Error('Late failure'));
+  await opening;
+  assert.equal(c.selectedItemDetail.innerHTML, 'Next screen');
+  assert.equal(h.invocations.length, 0);
+});

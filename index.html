@@ -26,7 +26,7 @@
 
     var foundationStyles = document.createElement("link");
     foundationStyles.rel = "stylesheet";
-    foundationStyles.href = "bom-foundation.css?v=56&autocomplete=1&seasonal-features=1&christmas-discover=1";
+    foundationStyles.href = "bom-foundation.css?v=56&autocomplete=1&seasonal-features=1&christmas-discover=1&vinyl-reveal=2";
     document.head.appendChild(foundationStyles);
 
   }
@@ -667,7 +667,7 @@
   <script src="bom-email-announcements.js?v=2"></script>
   <script src="bom-feature-management.js?v=1"></script>
   <script src="bom-achievements.js?v=3"></script>
-  <script src="app.js?v=202&autocomplete=2&search-autosave=1&listening-ui=6&email-announcements=2&apple-playlists=2&amazon-music=1&soundiiz=2&seasonal-features=3&member-album-import=3&achievements=2"></script>
+  <script src="app.js?v=202&autocomplete=2&search-autosave=1&listening-ui=6&email-announcements=2&apple-playlists=2&amazon-music=1&soundiiz=2&seasonal-features=3&member-album-import=3&achievements=2&vinyl-reveal=1"></script>
   <script src="bom-admin-catalogue.js?v=10"></script>
 <script>
   if (new URLSearchParams(window.location.search).get("ui") !== "legacy") {
@@ -675,7 +675,7 @@
     foundationScript.src = "bom-foundation.js?v=13&autocomplete=2&album-pages=1&achievements=2";
     foundationScript.addEventListener("load", function () {
       var albumScript = document.createElement("script");
-      albumScript.src = "bom-album.js?v=12";
+      albumScript.src = "bom-album.js?v=12&vinyl-reveal=1";
       albumScript.addEventListener("load", function () {
         var artistScript = document.createElement("script");
         artistScript.src = "bom-artist.js?v=13";
