@@ -653,8 +653,11 @@
 .bom-shell-v1 .bom-v1-music-card-missing > span { color: var(--bom-v1-accent); font-size: 26px; font-weight: 600; letter-spacing: -.05em; }
 .bom-shell-v1 .bom-v1-music-card-missing small { font-size: 10px; }
 .bom-shell-v1 .bom-v1-music-card h3 { margin: 0; color: var(--bom-v1-text); font-size: 14px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
-.bom-shell-v1 .bom-v1-music-card-artist { display: block; min-height: 32px; margin: 1px 0 0; padding: 4px 0; color: var(--bom-v1-muted); background: transparent; border: 0; font-size: 12px; line-height: 1.45; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
-.bom-shell-v1 .bom-v1-music-card-artist:hover { color: var(--bom-v1-text); }
+/* Artist names are text actions, not legacy gradient/pill buttons. */
+.bom-shell-v1 .bom-v1-music-card-artist { display: block; max-width: 100%; min-height: 32px; margin: 1px 0 0; padding: 4px 0; color: var(--bom-v1-muted); -webkit-appearance: none; appearance: none; background: transparent; border: 0; border-radius: 0; box-shadow: none; text-shadow: none; transform: none; font-size: 12px; line-height: 1.45; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.bom-shell-v1 .bom-v1-music-card-artist:hover,
+.bom-shell-v1 .bom-v1-music-card-artist:focus-visible { color: var(--bom-v1-text); text-decoration: underline; text-underline-offset: 3px; transform: none; }
+.bom-shell-v1 .bom-v1-music-card-artist:focus-visible { outline: 2px solid var(--bom-v1-focus); outline-offset: -2px; }
 .bom-shell-v1 .bom-v1-music-card-foot { display: flex; justify-content: space-between; gap: 10px; margin-top: 6px; color: var(--bom-v1-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .bom-shell-v1 .bom-v1-music-card-foot small { font-size: 9px; }
 .bom-shell-v1 .bom-v1-discover-skeleton-row { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 22px; }
@@ -715,7 +718,7 @@
   .bom-shell-v1 .bom-v1-discover-section-heading h2 { font-size: 27px; }
   .bom-shell-v1 .bom-v1-discover-group-heading p { font-size: 12px; line-height: 1.6; }
   .bom-shell-v1 .bom-v1-music-card h3 { font-size: 13px; }
-  .bom-shell-v1 .bom-v1-music-card-artist { font-size: 11px; }
+  .bom-shell-v1 .bom-v1-music-card-artist { min-height: 44px; font-size: 11px; }
   .bom-shell-v1 .bom-v1-discover-skeleton-row { display: flex; overflow: hidden; }
   .bom-shell-v1 .bom-v1-discover-skeleton-row > div { flex: 0 0 44vw; }
 }

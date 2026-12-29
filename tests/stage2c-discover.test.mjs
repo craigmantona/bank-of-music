@@ -212,3 +212,22 @@ test("legacy Discover renderer remains available without the Stage 1 flag", () =
 test("Stage 2C assets contain no catalogue or qualification infrastructure", () => {
   assert.doesNotMatch(discover + foundation + styles, /artist-catalog|qualification-v2|shadow snapshot|artist_import_queue|catalogue worker/i);
 });
+
+test("Discover album artist actions do not inherit legacy pills or purple shadows", () => {
+  const rule = styles.match(/\.bom-shell-v1 \.bom-v1-music-card-artist \{([^}]+)\}/)?.[1] || "";
+  for (const declaration of [
+    "background: transparent", "border: 0", "border-radius: 0",
+    "box-shadow: none", "text-shadow: none", "transform: none",
+    "-webkit-appearance: none", "appearance: none", "max-width: 100%",
+    "overflow-wrap: anywhere"
+  ]) {
+    assert.ok(rule.includes(declaration + ";"), declaration);
+  }
+  assert.match(styles, /\.bom-v1-music-card-artist:hover,\s*\.bom-shell-v1 \.bom-v1-music-card-artist:focus-visible \{[^}]*text-decoration: underline;[^}]*transform: none;/);
+  assert.match(styles, /\.bom-v1-music-card-artist:focus-visible \{[^}]*outline: 2px solid var\(--bom-v1-focus\);/);
+  assert.match(styles, /\.bom-v1-music-card-artist \{ min-height: 44px; font-size: 11px; \}/);
+  assert.match(foundation, /<button type="button" class="bom-v1-music-card-artist" data-bom-discover-artist=/);
+  assert.match(discover, /albums\.map\(window\.BOMUI\.AlbumCard\)/);
+  assert.match(discover, /albumRow\(general,"Albums to rate next"\)/);
+  assert.match(discover, /albumRow\(g\.albums,/);
+});
