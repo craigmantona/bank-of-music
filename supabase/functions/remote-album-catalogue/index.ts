@@ -4,6 +4,7 @@ import { createMusicBrainzReader, MusicBrainzError } from "./musicbrainz.ts";
 import { catalogueFetch, musicBrainzIdentity } from "../_shared/catalogue-worker.ts";
 import {
   normaliseCatalogueText,
+  releaseGroupArtworkUrl,
   resolveRequestedAlbum,
   validateTrackOccurrences
 } from "../_shared/admin-catalogue.ts";
@@ -141,6 +142,38 @@ async function artworkAvailable(url: string) {
     return response.ok;
   } catch {
     return false;
+  }
+}
+
+const FOREGROUND_ARTWORK_BUDGET_MS = 800;
+declare const EdgeRuntime: { waitUntil(task: Promise<unknown>): void } | undefined;
+
+async function artworkWithinImportBudget(lookup: Promise<boolean>) {
+  if (typeof EdgeRuntime === "undefined" || typeof EdgeRuntime.waitUntil !== "function") return await lookup;
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      lookup,
+      new Promise<undefined>(resolve => {
+        timer = setTimeout(resolve, FOREGROUND_ARTWORK_BUDGET_MS);
+      })
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fillDeferredArtwork(lookup: Promise<boolean>, albumId: number, releaseId: string, groupId: string, coverUrl: string) {
+  try {
+    if (!await lookup) return;
+    // Only fill the missing cover on the exact row this request created.
+    const { error } = await service.from("albums").update({ cover_art_url: coverUrl })
+      .eq("id", albumId).eq("musicbrainz_release_id", releaseId).eq("musicbrainz_release_group_id", groupId)
+      .eq("is_deleted", false).is("cover_art_url", null).is("custom_cover", null);
+    if (error) console.warn("Deferred album artwork update failed");
+  } catch {
+    console.warn("Deferred album artwork update failed");
   }
 }
 
@@ -375,7 +408,7 @@ Deno.serve(async (request) => {
       musicBrainzGet: path => path === groupPath ? Promise.resolve(releaseGroup) :
         path === exactPath ? Promise.resolve(exactRelease) : musicBrainzGet(path),
       findExisting,
-      artworkAvailable
+      verifyArtwork: false
     });
     if (preview.status === "already_exists") {
       await completeImport("already_exists");
@@ -404,8 +437,11 @@ Deno.serve(async (request) => {
       }, 422);
     }
 
+    const coverUrl = releaseGroupArtworkUrl(groupId);
+    const artworkLookup = artworkAvailable(coverUrl);
+    const hasArtwork = await artworkWithinImportBudget(artworkLookup);
     const { data, error } = await service.rpc("admin_add_catalogue_album", {
-      p_album: preview.album,
+      p_album: { ...preview.album, cover_art_url: hasArtwork ? coverUrl : "" },
       p_tracks: preview.tracks
     });
     if (error) {
@@ -416,6 +452,14 @@ Deno.serve(async (request) => {
         failure.retryable ? 409 : 422);
     }
     await completeImport(data?.status === "added" ? "succeeded" : "already_exists");
+    if (hasArtwork === undefined && data?.status === "added" && typeof EdgeRuntime !== "undefined") {
+      const task = fillDeferredArtwork(artworkLookup, data.album_id, releaseId, groupId, coverUrl);
+      try {
+        EdgeRuntime.waitUntil(task);
+      } catch {
+        await task;
+      }
+    }
     return json(request, { ok: true, ...data });
   } catch (error) {
     if (error instanceof MusicBrainzError) {

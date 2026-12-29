@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { PGlite } from "@electric-sql/pglite";
-import { normaliseCatalogueText, resolveRequestedAlbum, validateTrackOccurrences } from "../functions/_shared/admin-catalogue.ts";
+import { normaliseCatalogueText, releaseGroupArtworkUrl, resolveRequestedAlbum, validateTrackOccurrences } from "../functions/_shared/admin-catalogue.ts";
 import { createMusicBrainzReader, MusicBrainzError } from "../functions/remote-album-catalogue/musicbrainz.ts";
 import { loadEdge } from "./helpers.mjs";
 
@@ -68,7 +68,7 @@ async function newDatabase() {
   return db;
 }
 
-function makeHandler(db, upstream) {
+function makeHandler(db, upstream, runtime = {}) {
   const rpcArguments = {
     reserve_remote_album_import_slot: ["p_user_id", "p_release_id", "p_release_group_id"],
     complete_remote_album_import_slot: ["p_user_id", "p_lease_token", "p_outcome"],
@@ -89,16 +89,25 @@ function makeHandler(db, upstream) {
     },
     from(name) {
       const conditions = [], parameters = [];
-      let limit = 100, single = false;
+      let limit = 100, single = false, updateCover = false;
       const query = {
         select() { return query; },
+        update({ cover_art_url }) { updateCover = true; parameters.push(cover_art_url); return query; },
+        is(column, value) {
+          assert.equal(value, null);
+          conditions.push(`${column} is null`);
+          return query;
+        },
         eq(column, value) { conditions.push(`${column} = $${parameters.push(value)}`); return query; },
         ilike(column, value) { conditions.push(`${column} ilike $${parameters.push(value)}`); return query; },
         limit(n) { limit = n; return query; },
         maybeSingle() { single = true; return query; },
         async then(resolve, reject) {
           try {
-            const { rows } = await db.query(`select * from public.${name} where ${conditions.join(" and ")} limit ${limit}`, parameters);
+            const operation = updateCover ? `update public.${name} set cover_art_url = $1` : `select * from public.${name}`;
+            const { rows } = await db.query(
+              `${operation} where ${conditions.join(" and ")}${updateCover ? "" : ` limit ${limit}`}`, parameters
+            );
             return resolve({ data: single ? rows[0] || null : rows, error: null });
           } catch (error) { return reject(error); }
         }
@@ -110,13 +119,14 @@ function makeHandler(db, upstream) {
     Deno: { env: { get: () => "test-only" }, serve(callback) { handler = callback; } },
     createClient: () => service,
     fetch: upstream,
-    createMusicBrainzReader, MusicBrainzError, normaliseCatalogueText, resolveRequestedAlbum, validateTrackOccurrences,
+    createMusicBrainzReader, MusicBrainzError, normaliseCatalogueText, releaseGroupArtworkUrl, resolveRequestedAlbum, validateTrackOccurrences,
     requireAuthenticatedUser: async (request, options) => {
       assert.equal(options.allowAnonymous, false);
       return request.headers.get("authorization") === "Bearer member"
         ? { ok: true, userId: member }
         : { ok: false, response: Response.json({ error: "Sign in" }, { status: 401 }) };
-    }
+    },
+    ...runtime
   });
   return (body, signedIn = true) => handler(new Request("https://bom.test/catalogue", {
     method: "POST", body: JSON.stringify(body), headers: signedIn ? { authorization: "Bearer member" } : {}
@@ -258,6 +268,63 @@ test("short provider failures recover in the same search and import, before the 
     await db.exec(`set role authenticated; set request.jwt.claim.sub = '${member}';`);
     await db.query("insert into ratings(user_id, album_id, rating) values ($1,$2,8)", [member, saved.album_id]);
     assert.deepEqual((await db.query("select rating::int from ratings where album_id=$1", [saved.album_id])).rows, [{ rating: 8 }]);
+  } finally {
+    await db.close();
+  }
+});
+
+test("slow artwork never gates track creation and only fills an unchanged missing cover", async () => {
+  const db = await newDatabase();
+  try {
+    await db.exec("set role service_role");
+    for (const number of [30, 31]) {
+      const exact = release(number);
+      const group = exact["release-group"];
+      let resolveCover;
+      const coverResponse = new Promise(resolve => { resolveCover = resolve; });
+      const deferredTasks = [];
+      let coverRequests = 0;
+      const call = makeHandler(db, async (url, options) => {
+        if (url === releaseGroupArtworkUrl(group.id)) {
+          assert.equal(options.method, "HEAD");
+          coverRequests++;
+          return coverResponse;
+        }
+        if (url.includes(`/release/${exact.id}?`)) return Response.json(exact);
+        if (url.includes(`/release-group/${group.id}?`)) {
+          return Response.json({ ...group, "artist-credit": exact["artist-credit"], "first-release-date": exact.date });
+        }
+        assert.fail(`Unexpected provider request: ${url}`);
+      }, {
+        EdgeRuntime: { waitUntil: task => deferredTasks.push(task) },
+        setTimeout: (callback, delay) => {
+          assert.equal(delay, 800);
+          return setTimeout(callback, 0);
+        }
+      });
+      const result = await call({ release_id: exact.id, release_group_id: group.id });
+      const saved = await result.json();
+      assert.equal(saved.status, "added");
+      assert.equal(coverRequests, 1);
+      assert.equal(deferredTasks.length, 1);
+      const getArtwork = async () => (await db.query(
+        "select cover_art_url, custom_cover from albums where id=$1", [saved.album_id]
+      )).rows[0];
+      assert.deepEqual(await getArtwork(), { cover_art_url: null, custom_cover: null });
+      assert.deepEqual((await db.query(
+        "select track_position,title from songs where album_id=$1", [saved.album_id]
+      )).rows, [{ track_position: 1, title: "A song" }]);
+      assert.equal((await db.query("select count(*)::int as count from remote_album_import_leases")).rows[0].count, 0);
+
+      const adminCover = number === 31 ? "https://example.test/admin-cover.png" : null;
+      if (adminCover) await db.query("update albums set custom_cover=$1 where id=$2", [adminCover, saved.album_id]);
+      resolveCover(new Response(null, { status: 200 }));
+      await Promise.all(deferredTasks);
+      assert.deepEqual(await getArtwork(), {
+        cover_art_url: adminCover ? null : releaseGroupArtworkUrl(group.id),
+        custom_cover: adminCover
+      });
+    }
   } finally {
     await db.close();
   }
