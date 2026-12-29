@@ -1,0 +1,70 @@
+name: Weekly release rehearsal (PR 73)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/rehearse-weekly-new-releases.mjs'
+      - 'scripts/lib/weekly-new-releases.mjs'
+      - 'scripts/sql/weekly-release-storage-status.sql'
+      - 'scripts/sql/test-weekly-release-storage-status.sql'
+      - '.github/workflows/weekly-release-rehearsal.yml'
+permissions:
+  contents: read
+concurrency:
+  group: weekly-release-rehearsal-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  provider:
+    if: ${{ github.event.pull_request.number == 73 && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Live MusicBrainz and artwork rehearsal (no database credentials)
+        run: node scripts/rehearse-weekly-new-releases.mjs
+      - name: Save public metadata evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: weekly-release-rehearsal-${{ github.run_id }}
+          path: outputs/weekly-new-releases/rehearsal.json
+          retention-days: 7
+          if-no-files-found: warn
+  storage:
+    if: ${{ github.event.pull_request.number == 73 && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: isolated-rehearsal
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate actual PostgreSQL storage RPC and grants
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -eu
+          {
+            printf '%s\n' "create role anon nologin; create role authenticated nologin; create role service_role nologin; create role unrelated nologin;"
+            cat scripts/sql/weekly-release-storage-status.sql
+            cat scripts/sql/test-weekly-release-storage-status.sql
+          } | docker exec -i "$PG_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Validate fail-closed application storage gate
+        run: node --test tests/weekly-new-releases.test.mjs
