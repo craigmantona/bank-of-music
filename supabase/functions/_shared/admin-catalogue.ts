@@ -334,13 +334,18 @@ export async function resolveExistingAlbumRelease({
   };
 }
 
+export function releaseGroupArtworkUrl(groupId: string) {
+  return `https://coverartarchive.org/release-group/${encodeURIComponent(groupId)}/front-250`;
+}
+
 export async function resolveRequestedAlbum({
   artist,
   request,
   exactRelease,
   musicBrainzGet,
   findExisting,
-  artworkAvailable = async () => true
+  artworkAvailable = async () => true,
+  verifyArtwork = true
 }: {
   artist: { id: string; name: string; country?: string };
   request: RequestedAlbum;
@@ -348,6 +353,7 @@ export async function resolveRequestedAlbum({
   musicBrainzGet: (path: string) => Promise<any>;
   findExisting: (identity: any) => Promise<any | null>;
   artworkAvailable?: (url: string) => Promise<boolean>;
+  verifyArtwork?: boolean;
 }) {
   const base = {
     client_id: request.client_id || "",
@@ -467,8 +473,8 @@ export async function resolveRequestedAlbum({
   const resolvedArtist = artistName(detail) || artist.name;
   const ukReleaseDate = String(base.requested_uk_release_date ||
     (String(selected.country || "").toUpperCase() === "GB" ? selected.date : "")).trim();
-  const coverUrl = `https://coverartarchive.org/release-group/${encodeURIComponent(group.id)}/front-250`;
-  const hasArtwork = await artworkAvailable(coverUrl);
+  const coverUrl = releaseGroupArtworkUrl(group.id);
+  const hasArtwork = verifyArtwork && await artworkAvailable(coverUrl);
   const identity = {
     title: resolvedTitle,
     artist: resolvedArtist,
