@@ -1,0 +1,49 @@
+name: Weekly New Releases
+on:
+  schedule:
+    - cron: '23 9 * * 5'
+    - cron: '23 9 * * 1'
+  workflow_dispatch:
+    inputs:
+      week_start:
+        description: Optional Monday (YYYY-MM-DD); defaults to current UK week
+        type: string
+      apply:
+        description: Import verified missing releases (requires separate repository gate)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: weekly-new-releases
+  cancel-in-progress: false
+jobs:
+  weekly:
+    if: ${{ vars.WEEKLY_RELEASE_DISCOVERY_ENABLED == 'true' && vars.ALBUM_DISCOVERY_KILL_SWITCH == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Discover and validate new releases
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          MUSICBRAINZ_CONTACT_EMAIL: ${{ secrets.MUSICBRAINZ_CONTACT_EMAIL }}
+          WEEKLY_RELEASE_DISCOVERY_ENABLED: ${{ vars.WEEKLY_RELEASE_DISCOVERY_ENABLED }}
+          WEEKLY_RELEASE_IMPORT_ENABLED: ${{ vars.WEEKLY_RELEASE_IMPORT_ENABLED }}
+          ALBUM_DISCOVERY_KILL_SWITCH: ${{ vars.ALBUM_DISCOVERY_KILL_SWITCH }}
+          WEEKLY_RELEASE_WEEK_START: ${{ inputs.week_start }}
+          WEEKLY_RELEASE_CATCHUP: ${{ github.event.schedule == '23 9 * * 1' }}
+          WEEKLY_RELEASE_APPLY: ${{ vars.WEEKLY_RELEASE_IMPORT_ENABLED == 'true' && (github.event_name == 'schedule' || inputs.apply == true) }}
+        run: node scripts/weekly-new-releases.mjs
+      - name: Save weekly report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: weekly-new-releases-${{ github.run_id }}
+          path: outputs/weekly-new-releases/report.json
+          if-no-files-found: warn
+          retention-days: 14
