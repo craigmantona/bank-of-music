@@ -30,6 +30,9 @@ jobs:
           git diff --exit-code -- public
       - name: Run the application test suite
         run: node --test tests/*.test.mjs
+      - name: Test Behind the Music responsive layout
+        if: github.event.pull_request.number == 74
+        run: node prototypes/behind-the-music/layout-browser.mjs
       - name: Install database test dependencies
         working-directory: supabase/tests
         run: npm ci
