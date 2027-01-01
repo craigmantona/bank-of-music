@@ -1,0 +1,26 @@
+name: Behind the Music isolated rehearsal
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'prototypes/behind-the-music/phase2-rehearsal.mjs'
+      - '.github/workflows/behind-the-music-rehearsal.yml'
+permissions:
+  contents: read
+concurrency:
+  group: behind-the-music-rehearsal
+  cancel-in-progress: false
+jobs:
+  read-only-rehearsal:
+    if: github.event.pull_request.number == 74 && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'prototype/behind-the-music'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node --test prototypes/behind-the-music/*.test.mjs
+      - run: node prototypes/behind-the-music/phase2-rehearsal.mjs
