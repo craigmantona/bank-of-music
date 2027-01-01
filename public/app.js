@@ -8720,7 +8720,7 @@ async function renderStageOneArtist(model, sourceAlbums, isRenderCurrent = () =>
   selectedItemDetail.dataset.artistAlbums = JSON.stringify(sourceAlbums);
   window.BOMArtistUI.renderDiscography();
   window.BOMArtistUI.renderTracks();
-  mountBehindTheMusic("artist", model.metadataArtistId);
+  if (typeof mountBehindTheMusic === "function") mountBehindTheMusic("artist", model.metadataArtistId);
   performance.mark?.("bom-artist-useful-content");
   updateStickyPlayer(selectedItem);
   return true;
@@ -9639,7 +9639,7 @@ async function renderStageOneAlbum(model, { isCurrent = () => true } = {}) {
   } else if (restoreBackFocus) {
     selectedItemDetail.querySelector("[data-back-to-previous]")?.focus({ preventScroll: true });
   }
-  mountBehindTheMusic("album", model.albumId);
+  if (typeof mountBehindTheMusic === "function") mountBehindTheMusic("album", model.albumId);
   selectedItemDetail.dataset.bomAlbumSource = model.albumId ? "production" : "external";
   performance.mark?.("bom-album-useful-content");
   updateStickyPlayer(selectedItem);
@@ -12680,7 +12680,7 @@ const yourRating = song.id ? getYourSongRating(song.id) : null;
     </article>
   `;
 
-  mountBehindTheMusic("song", song.id || songId);
+  if (typeof mountBehindTheMusic === "function") mountBehindTheMusic("song", song.id || songId);
   if (songOccurrencePending) {
     void loadSongDetailOccurrence(songId).then(() => {
       if (selectedItem === requestedItem && renderSelectedItem.generation === renderGeneration) {
