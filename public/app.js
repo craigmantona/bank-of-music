@@ -4248,6 +4248,7 @@ function purgePrivateSessionUI() {
 }
 
 function invalidatePrivateSessionState() {
+  window.BOMBehindTheMusic?.reset();
   window.BOMAchievements?.reset();
   if (currentSectionId === "bomTrophyRoom") showOnlySection("recommendationsSection");
   artistRenderGeneration += 1;
@@ -8681,6 +8682,7 @@ function buildStageOneArtistModel({ artistName, artistDetail, artistItem, imageU
 
   return {
     name: artistName,
+    metadataArtistId: artistDetail?.id && normaliseCompare(artistDetail.name || "") === normaliseCompare(artistName) ? artistDetail.id : "",
     imageUrl,
     imageMeta,
     metadata,
@@ -8698,6 +8700,18 @@ function buildStageOneArtistModel({ artistName, artistDetail, artistItem, imageU
   };
 }
 
+// Metadata is optional; it never blocks an existing render or touches ratings.
+function mountBehindTheMusic(kind, key) {
+  if (window.BOM_METADATA_ENABLED !== true || !window.BOMBehindTheMusic) return;
+  const session = capturePrivateSession();
+  const item = selectedItem;
+  window.BOMBehindTheMusic.mount(selectedItemDetail, {
+    kind, key, admin: Boolean(isAdmin),
+    isCurrent: () => isPrivateSessionCurrent(session) && selectedItem === item,
+    invoke: (body) => supabaseClient.functions.invoke("behind-the-music", { body })
+  });
+}
+
 async function renderStageOneArtist(model, sourceAlbums, isRenderCurrent = () => true) {
   if (!window.BOMArtistUI) await new Promise((resolve) => window.setTimeout(resolve, 0));
   if (!isRenderCurrent()) return false;
@@ -8706,6 +8720,7 @@ async function renderStageOneArtist(model, sourceAlbums, isRenderCurrent = () =>
   selectedItemDetail.dataset.artistAlbums = JSON.stringify(sourceAlbums);
   window.BOMArtistUI.renderDiscography();
   window.BOMArtistUI.renderTracks();
+  mountBehindTheMusic("artist", model.metadataArtistId);
   performance.mark?.("bom-artist-useful-content");
   updateStickyPlayer(selectedItem);
   return true;
@@ -9624,6 +9639,7 @@ async function renderStageOneAlbum(model, { isCurrent = () => true } = {}) {
   } else if (restoreBackFocus) {
     selectedItemDetail.querySelector("[data-back-to-previous]")?.focus({ preventScroll: true });
   }
+  mountBehindTheMusic("album", model.albumId);
   selectedItemDetail.dataset.bomAlbumSource = model.albumId ? "production" : "external";
   performance.mark?.("bom-album-useful-content");
   updateStickyPlayer(selectedItem);
@@ -12664,6 +12680,7 @@ const yourRating = song.id ? getYourSongRating(song.id) : null;
     </article>
   `;
 
+  mountBehindTheMusic("song", song.id || songId);
   if (songOccurrencePending) {
     void loadSongDetailOccurrence(songId).then(() => {
       if (selectedItem === requestedItem && renderSelectedItem.generation === renderGeneration) {
