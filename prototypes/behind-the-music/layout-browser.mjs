@@ -8,15 +8,15 @@ try{
  const preview=join(dir,'review.html');
  execFileSync(process.execPath,[new URL('./layout-preview.mjs',import.meta.url).pathname,preview]);
  const html=readFileSync(preview,'utf8');
- // Test-only same-origin permission; the delivered file remains sandboxed.
+ // Test-only unsandboxed local fixture; the delivered file remains sandboxed.
  const testScript=`<script>
  const result=document.createElement('pre');result.id='browser-test';document.body.append(result);
- frame.setAttribute('sandbox','allow-scripts allow-same-origin');
+ 
  async function run(){
   for(const mobile of [false,true])for(let index=0;index<3;index++){
    setMobile(mobile);sel.selectedIndex=index;
    await new Promise(resolve=>{frame.addEventListener('load',resolve,{once:true});show()});
-   let panel;for(let i=0;i<30;i++){panel=frame.contentDocument.querySelector('.bom-metadata-panel:not([hidden])');if(panel)break;await new Promise(r=>setTimeout(r,50))}
+   let panel;for(let i=0;i<30;i++){panel=frame.contentDocument?.querySelector('.bom-metadata-panel:not([hidden])');if(panel)break;await new Promise(r=>setTimeout(r,50))}
    if(!panel)throw Error('missing panel '+index);
    const doc=frame.contentDocument,win=frame.contentWindow,grid=panel.querySelector('.bom-metadata-grid'),toggle=panel.querySelector('.bom-metadata-more');
    if(!panel.previousElementSibling.className.includes('hero')||!panel.nextElementSibling)throw Error('panel order');
@@ -30,7 +30,7 @@ try{
  }
  run().catch(error=>{result.textContent='BOM_BROWSER_FAIL '+error.message});
  </script>`;
- writeFileSync(preview,html.replace('</body></html>',testScript+'</body></html>'));
+ writeFileSync(preview,html.replace('sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"','').replace('</body></html>',testScript+'</body></html>'));
  const browser=process.env.BOM_CHROME||'google-chrome';
  const dom=execFileSync(browser,['--headless','--no-sandbox','--disable-gpu','--disable-background-networking','--no-first-run','--host-resolver-rules=MAP * ~NOTFOUND','--window-size=1390,1000','--virtual-time-budget=12000','--dump-dom','file://'+preview],{encoding:'utf8',maxBuffer:8*1024*1024,timeout:45000,stdio:['ignore','pipe','ignore']});
  const result=dom.match(/<pre id="browser-test">([^<]+)<\/pre>/)?.[1];
