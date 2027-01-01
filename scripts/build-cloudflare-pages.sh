@@ -20,6 +20,8 @@ for file in \
   bom-feature-management.js \
   bom-achievements.js \
   bom-achievements.css \
+  bom-behind-the-music.js \
+  bom-behind-the-music.css \
   bom-admin-catalogue.js \
   bom-album.js \
   bom-artist-hero.js \

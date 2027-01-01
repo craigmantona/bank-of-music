@@ -1,0 +1,25 @@
+/* Independent editorial section: deliberately no changes to the hero or ratings. */
+.bom-metadata-panel[hidden], .bom-metadata-panel [hidden] { display: none !important; }
+.bom-metadata-panel {
+  min-width: 0; margin: 0; padding: clamp(26px, 4vw, 48px) 0;
+  border-top: 1px solid var(--bom-v1-line, #343730); color: var(--bom-v1-text, #f1efe7);
+  font-family: "BOM Manrope", system-ui, sans-serif; overflow-wrap: anywhere;
+}
+.bom-metadata-panel > h2 { margin: 0 0 22px; font-size: clamp(27px, 3vw, 38px); font-weight: 600; letter-spacing: -.035em; }
+.bom-metadata-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: clamp(24px, 5vw, 64px); align-items: start; }
+.bom-metadata-grid.bom-metadata-single { grid-template-columns: minmax(0, 1fr); }
+.bom-metadata-body { min-width: 0; line-height: 1.65; }
+.bom-metadata-prose p { margin: 0 0 12px; font-size: 15px; }
+.bom-metadata-facts { min-width: 0; background: var(--bom-v1-surface, #1d1f1b); border: 1px solid var(--bom-v1-line, #343730); padding: 18px 20px; border-radius: var(--bom-v1-radius, 5px); }
+.bom-metadata-facts h3 { margin: 0 0 12px; font-size: 14px; font-weight: 600; }
+.bom-metadata-facts dl { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.2fr); gap: 8px 14px; margin: 0; font-size: 13px; }
+.bom-metadata-facts dt { color: var(--bom-v1-muted, #a7aaa1); } .bom-metadata-facts dd { margin: 0; }
+.bom-metadata-panel button, .bom-metadata-panel summary { min-height: 44px; cursor: pointer; }
+.bom-metadata-panel .bom-metadata-more { padding: 0 2px; border: 0; background: transparent; color: var(--bom-v1-accent, #c4d3ac); font: inherit; font-weight: 600; }
+.bom-metadata-attribution { margin-top: 12px; color: var(--bom-v1-muted, #a7aaa1); font-size: 12px; }
+.bom-metadata-attribution summary { display: list-item; width: fit-content; line-height: 44px; }
+.bom-metadata-sources { padding-inline-start: 1.2rem; margin: 0 0 12px; }
+.bom-metadata-sources a { color: var(--bom-v1-accent, #c4d3ac); }
+.bom-metadata-panel summary:focus-visible, .bom-metadata-panel button:focus-visible, .bom-metadata-panel a:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.bom-metadata-body textarea { display: block; box-sizing: border-box; width: 100%; min-height: 120px; margin: .5rem 0; }
+@media(max-width: 700px) { .bom-metadata-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; } .bom-metadata-panel > h2 { margin-bottom: 14px; } .bom-metadata-facts { padding: 14px 16px; } .bom-metadata-facts dl { gap: 8px 12px; } }

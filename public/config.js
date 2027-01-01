@@ -63,3 +63,6 @@ window.BOM_CHRISTMAS_FEATURE = Object.freeze({
 
 window.SPOTIFY_REDIRECT_URI =
   "https://thebankofmusic.com/";
+
+// Behind the Music remains opt-in pending separate release approval.
+window.BOM_METADATA_ENABLED = false;

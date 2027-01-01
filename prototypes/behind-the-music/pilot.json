@@ -1,0 +1,1342 @@
+[
+  {
+    "kind": "artist",
+    "key": "ABBA",
+    "title": "ABBA",
+    "artist": "ABBA",
+    "mbid": "d87e52c5-bb8d-4da8-b941-9f4928627dc8",
+    "anchorGroup": "506764b9-89d4-357a-8c66-a9d0bf526fd1",
+    "cached": {
+      "type": "Group",
+      "area": "Sweden",
+      "begin": "1972-09",
+      "end": "2022"
+    }
+  },
+  {
+    "kind": "artist",
+    "key": "Arctic Monkeys",
+    "title": "Arctic Monkeys",
+    "artist": "Arctic Monkeys",
+    "mbid": null,
+    "anchorGroup": "f113fa38-7908-3ec9-8145-d2455e78a8b2",
+    "cached": null
+  },
+  {
+    "kind": "artist",
+    "key": "Bruce Springsteen",
+    "title": "Bruce Springsteen",
+    "artist": "Bruce Springsteen",
+    "mbid": null,
+    "anchorGroup": "8a6f6ede-b60a-3cad-b3b9-cfb57e9e1dbd",
+    "cached": null
+  },
+  {
+    "kind": "artist",
+    "key": "Coldplay",
+    "title": "Coldplay",
+    "artist": "Coldplay",
+    "mbid": null,
+    "anchorGroup": "3988c875-b35f-4c3e-b143-ccb484d45347",
+    "cached": null
+  },
+  {
+    "kind": "artist",
+    "key": "Elton John",
+    "title": "Elton John",
+    "artist": "Elton John",
+    "mbid": "b83bc61f-8451-4a5d-8b8e-7e9ed295e822",
+    "anchorGroup": "2071430f-44d2-3ed2-a172-dd38d590ccc4",
+    "cached": {
+      "type": "Person",
+      "area": "United Kingdom",
+      "begin": "1947-03-25",
+      "end": null
+    }
+  },
+  {
+    "kind": "artist",
+    "key": "Oasis",
+    "title": "Oasis",
+    "artist": "Oasis",
+    "mbid": "39ab1aed-75e0-4140-bd47-540276886b60",
+    "anchorGroup": "3d79dc76-7b02-3510-b12b-5061f459f8ac",
+    "cached": {
+      "type": "Group",
+      "area": "United Kingdom",
+      "begin": "1991",
+      "end": null
+    }
+  },
+  {
+    "kind": "artist",
+    "key": "Paul Simon",
+    "title": "Paul Simon",
+    "artist": "Paul Simon",
+    "mbid": "05517043-ff78-4988-9c22-88c68588ebb9",
+    "anchorGroup": "1f99b3d9-8739-3a62-afa5-2abb8ff11ee0",
+    "cached": {
+      "type": "Person",
+      "area": "United States",
+      "begin": "1941-10-13",
+      "end": null
+    }
+  },
+  {
+    "kind": "artist",
+    "key": "Prince",
+    "title": "Prince",
+    "artist": "Prince",
+    "mbid": "070d193a-845c-479f-980e-bef15710653e",
+    "anchorGroup": "ed05e08e-91ba-30a3-8ddb-e67f308dc0d0",
+    "cached": {
+      "type": "Person",
+      "area": "United States",
+      "begin": "1958-06-07",
+      "end": "2016-04-21"
+    }
+  },
+  {
+    "kind": "artist",
+    "key": "Rihanna",
+    "title": "Rihanna",
+    "artist": "Rihanna",
+    "mbid": null,
+    "anchorGroup": "2ba1c69f-19a2-46ed-a129-eb7b96734d4e",
+    "cached": null
+  },
+  {
+    "kind": "artist",
+    "key": "The Beatles",
+    "title": "The Beatles",
+    "artist": "The Beatles",
+    "mbid": "b10bbbfc-cf9e-42e0-be17-e2c3e1d2600d",
+    "anchorGroup": "055be730-dcad-31bf-b550-45ba9c202aa3",
+    "cached": {
+      "type": "Group",
+      "area": "United Kingdom",
+      "begin": "1960-03-27",
+      "end": "1970-04-10"
+    }
+  },
+  {
+    "kind": "album",
+    "key": "634",
+    "title": "Ring Ring",
+    "artist": "ABBA",
+    "mbid": "506764b9-89d4-357a-8c66-a9d0bf526fd1",
+    "releaseId": "5e82be31-a832-425e-99ed-41b71d400ede",
+    "legacyId": null,
+    "date": "2001-10-16",
+    "trackCount": 15
+  },
+  {
+    "kind": "album",
+    "key": "635",
+    "title": "ABBA",
+    "artist": "ABBA",
+    "mbid": "5ee43a5f-94eb-3f0c-a1ec-e0476251d95f",
+    "releaseId": "057efeed-09d9-4af9-b3c8-5a9fa3658451",
+    "legacyId": null,
+    "date": "1975-01-01",
+    "trackCount": 11
+  },
+  {
+    "kind": "album",
+    "key": "542",
+    "title": "Favourite Worst Nightmare",
+    "artist": "Arctic Monkeys",
+    "mbid": "f113fa38-7908-3ec9-8145-d2455e78a8b2",
+    "releaseId": "20237060-f70f-4ff0-bb4c-47ba4c9adabb",
+    "legacyId": null,
+    "date": "2007-04-24",
+    "trackCount": 12
+  },
+  {
+    "kind": "album",
+    "key": "544",
+    "title": "Suck It and See",
+    "artist": "Arctic Monkeys",
+    "mbid": "ffdc0fd3-e726-4e98-af19-d3274ede2311",
+    "releaseId": "137b9faa-9ca5-46f0-b0c1-6aeacaaa07a0",
+    "legacyId": null,
+    "date": "2011-01-01",
+    "trackCount": 12
+  },
+  {
+    "kind": "album",
+    "key": "646",
+    "title": "The River",
+    "artist": "Bruce Springsteen",
+    "mbid": "8a6f6ede-b60a-3cad-b3b9-cfb57e9e1dbd",
+    "releaseId": "e1affeaa-bd48-48f9-9619-6c1a54bfb94c",
+    "legacyId": null,
+    "date": "1980-01-01",
+    "trackCount": 20
+  },
+  {
+    "kind": "album",
+    "key": "642",
+    "title": "Only the Strong Survive: Covers Vol. 1",
+    "artist": "Bruce Springsteen",
+    "mbid": "d6c1b942-edc7-4bca-bd34-6c43760272af",
+    "releaseId": "4debfa45-c674-44cb-b2e4-d27a892261c8",
+    "legacyId": null,
+    "date": "2022-11-11",
+    "trackCount": 15
+  },
+  {
+    "kind": "album",
+    "key": "748",
+    "title": "MOON MUSiC TOUR EDITION",
+    "artist": "Coldplay",
+    "mbid": "3988c875-b35f-4c3e-b143-ccb484d45347",
+    "releaseId": "f8f56361-ae5b-468e-8858-9b5eefc243e0",
+    "legacyId": null,
+    "date": "2024-10-04",
+    "trackCount": 20
+  },
+  {
+    "kind": "album",
+    "key": "742",
+    "title": "Postcards From Glasgow",
+    "artist": "Coldplay",
+    "mbid": "177c168a-58f1-4cb5-a60f-75e593a4ee17",
+    "releaseId": "7879700e-45e5-47e0-b7ab-b63248b3a0e0",
+    "legacyId": null,
+    "date": "2009-10-15",
+    "trackCount": 16
+  },
+  {
+    "kind": "album",
+    "key": "933",
+    "title": "Blue Moves",
+    "artist": "Elton John",
+    "mbid": "2071430f-44d2-3ed2-a172-dd38d590ccc4",
+    "releaseId": "01d6261f-397c-3e6a-896a-7571a28e424f",
+    "legacyId": null,
+    "date": "1976-10-22",
+    "trackCount": 18
+  },
+  {
+    "kind": "album",
+    "key": "929",
+    "title": "Goodbye Yellow Brick Road",
+    "artist": "Elton John",
+    "mbid": "80df0f1b-4ce7-348a-aa1b-0d31ebff111a",
+    "releaseId": "111c508a-31db-4094-b678-8bb4b188d4bd",
+    "legacyId": null,
+    "date": "1973-01-01",
+    "trackCount": 17
+  },
+  {
+    "kind": "album",
+    "key": "73",
+    "title": "The Masterplan",
+    "artist": "Oasis",
+    "mbid": "3d79dc76-7b02-3510-b12b-5061f459f8ac",
+    "releaseId": "e440941e-42df-3a68-9e95-9b4b096d2cb4",
+    "legacyId": null,
+    "date": "1998-11-02",
+    "trackCount": 14
+  },
+  {
+    "kind": "album",
+    "key": "100",
+    "title": "Standing on the Shoulder of Giants",
+    "artist": "Oasis",
+    "mbid": "4ad23d4c-520e-39a3-8d7e-e4d396d24bfe",
+    "releaseId": "846c8c38-b9c2-35d1-a1c3-60e174784b5d",
+    "legacyId": null,
+    "date": "2000-01-01",
+    "trackCount": 10
+  },
+  {
+    "kind": "album",
+    "key": "845",
+    "title": "Hearts and Bones",
+    "artist": "Paul Simon",
+    "mbid": "1f99b3d9-8739-3a62-afa5-2abb8ff11ee0",
+    "releaseId": "cd79f156-2a0a-4c87-afc9-f5e1b93a0ce9",
+    "legacyId": null,
+    "date": "1983-11-04",
+    "trackCount": 14
+  },
+  {
+    "kind": "album",
+    "key": "846",
+    "title": "Songs From The Capeman",
+    "artist": "Paul Simon",
+    "mbid": "b3d73cb7-594f-3245-ab4c-34d2c447beb6",
+    "releaseId": "17e749f6-3112-4cd0-ab65-151c15b8d6b0",
+    "legacyId": null,
+    "date": "1997-11-18",
+    "trackCount": 13
+  },
+  {
+    "kind": "album",
+    "key": "871",
+    "title": "Crystal Ball",
+    "artist": "Prince",
+    "mbid": "ed05e08e-91ba-30a3-8ddb-e67f308dc0d0",
+    "releaseId": "2b5ff740-1c41-4836-8bdc-47b6491a8f9d",
+    "legacyId": null,
+    "date": "1998-01-29",
+    "trackCount": 41
+  },
+  {
+    "kind": "album",
+    "key": "710",
+    "title": "Emancipation",
+    "artist": "Prince",
+    "mbid": "e56d7c7f-c71e-39b5-82eb-9454365cc2eb",
+    "releaseId": "82109972-b9ec-4cf1-bf6f-bd3771628886",
+    "legacyId": null,
+    "date": "1996-11-19",
+    "trackCount": 36
+  },
+  {
+    "kind": "album",
+    "key": "822",
+    "title": "BOOM.",
+    "artist": "Rihanna",
+    "mbid": "2ba1c69f-19a2-46ed-a129-eb7b96734d4e",
+    "releaseId": "6b60801e-145c-48ca-aa1c-35ac84858398",
+    "legacyId": null,
+    "date": "2018-04-07",
+    "trackCount": 21
+  },
+  {
+    "kind": "album",
+    "key": "821",
+    "title": "ANTI",
+    "artist": "Rihanna",
+    "mbid": "0c482acd-35a2-466b-b833-ef5f2f1297d4",
+    "releaseId": "e25187a7-dd18-45fe-a292-d536a3f6e29c",
+    "legacyId": null,
+    "date": "2016-02-05",
+    "trackCount": 16
+  },
+  {
+    "kind": "album",
+    "key": "283",
+    "title": "The Beatles",
+    "artist": "The Beatles",
+    "mbid": "055be730-dcad-31bf-b550-45ba9c202aa3",
+    "releaseId": "31397e59-bad9-4849-b27c-0b2e85adb24d",
+    "legacyId": null,
+    "date": "1968-11-22",
+    "trackCount": 30
+  },
+  {
+    "kind": "album",
+    "key": "146",
+    "title": "Abbey Road",
+    "artist": "The Beatles",
+    "mbid": null,
+    "releaseId": null,
+    "legacyId": "ffd6ebf5-10c1-3cca-915e-04c0aba926f3",
+    "date": "1969-10-01",
+    "trackCount": 17
+  },
+  {
+    "kind": "song",
+    "key": "2878",
+    "title": "Acquiesce",
+    "artist": "Oasis",
+    "albumKey": "73",
+    "mbid": "3deee9c3-6702-4175-8deb-2dce416492b4",
+    "position": 1,
+    "duration": 265066
+  },
+  {
+    "kind": "song",
+    "key": "2879",
+    "title": "Underneath the Sky",
+    "artist": "Oasis",
+    "albumKey": "73",
+    "mbid": "5e9378f4-9ea2-40e6-9129-177a1560dc63",
+    "position": 2,
+    "duration": 201200
+  },
+  {
+    "kind": "song",
+    "key": "2880",
+    "title": "Talk Tonight",
+    "artist": "Oasis",
+    "albumKey": "73",
+    "mbid": "af2fbc65-8bf4-42cd-93cc-d74c09b607b0",
+    "position": 3,
+    "duration": 261093
+  },
+  {
+    "kind": "song",
+    "key": "2881",
+    "title": "Going Nowhere",
+    "artist": "Oasis",
+    "albumKey": "73",
+    "mbid": "8a7d9261-4d2e-4ad0-b63c-4c4a9d5a4228",
+    "position": 4,
+    "duration": 279440
+  },
+  {
+    "kind": "song",
+    "key": "6153",
+    "title": "Fade Away",
+    "artist": "Oasis",
+    "albumKey": "73",
+    "mbid": "37042715-2f4e-448e-9270-555ac9381ccf",
+    "position": 5,
+    "duration": 253026
+  },
+  {
+    "kind": "song",
+    "key": "5941",
+    "title": "Fuckin’ in the Bushes",
+    "artist": "Oasis",
+    "albumKey": "100",
+    "mbid": "74f6fedc-5c43-4670-8367-2ff55be2c1d5",
+    "position": 1,
+    "duration": 198533
+  },
+  {
+    "kind": "song",
+    "key": "19432",
+    "title": "Go Let It Out",
+    "artist": "Oasis",
+    "albumKey": "100",
+    "mbid": "530def51-6d66-4700-b64c-d98a2b12e103",
+    "position": 2,
+    "duration": 278666
+  },
+  {
+    "kind": "song",
+    "key": "20268",
+    "title": "Who Feels Love?",
+    "artist": "Oasis",
+    "albumKey": "100",
+    "mbid": "bf1f625b-7e03-45b2-80f7-2fb49dbdecae",
+    "position": 3,
+    "duration": 344466
+  },
+  {
+    "kind": "song",
+    "key": "20269",
+    "title": "Put Yer Money Where Yer Mouth Is",
+    "artist": "Oasis",
+    "albumKey": "100",
+    "mbid": "9e9279a2-1c86-4ff5-a3fd-6d802e111bef",
+    "position": 4,
+    "duration": 267160
+  },
+  {
+    "kind": "song",
+    "key": "20270",
+    "title": "Little James",
+    "artist": "Oasis",
+    "albumKey": "100",
+    "mbid": "e0eef52b-40e8-4a8d-95c0-a064afca4c5b",
+    "position": 5,
+    "duration": 255266
+  },
+  {
+    "kind": "song",
+    "key": "4376",
+    "title": "Come Together",
+    "artist": "The Beatles",
+    "albumKey": "146",
+    "mbid": "485bbe7f-d0f7-4ffe-8adb-0f1093dd2dbf",
+    "position": 1,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "4377",
+    "title": "Something",
+    "artist": "The Beatles",
+    "albumKey": "146",
+    "mbid": "b849acd4-0638-49ea-8e40-7391613d4890",
+    "position": 2,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "4378",
+    "title": "Maxwell’s Silver Hammer",
+    "artist": "The Beatles",
+    "albumKey": "146",
+    "mbid": "a92380e6-f10d-4407-aceb-5825b17fed5a",
+    "position": 3,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "4379",
+    "title": "Oh! Darling",
+    "artist": "The Beatles",
+    "albumKey": "146",
+    "mbid": "de896c41-463d-4eaa-8fe4-d826e2afa0f8",
+    "position": 4,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "4380",
+    "title": "Octopus’s Garden",
+    "artist": "The Beatles",
+    "albumKey": "146",
+    "mbid": "15127932-c879-466e-b0f8-a1c5022d16e7",
+    "position": 5,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "16789",
+    "title": "Back in the U.S.S.R.",
+    "artist": "The Beatles",
+    "albumKey": "283",
+    "mbid": "3566e453-8f10-4a45-ac85-2c72eb183ca1",
+    "position": 1,
+    "duration": 163306
+  },
+  {
+    "kind": "song",
+    "key": "18128",
+    "title": "Dear Prudence",
+    "artist": "The Beatles",
+    "albumKey": "283",
+    "mbid": "05833d73-e1e0-4d69-a00b-a586f8ffb3b6",
+    "position": 2,
+    "duration": 236360
+  },
+  {
+    "kind": "song",
+    "key": "18129",
+    "title": "Glass Onion",
+    "artist": "The Beatles",
+    "albumKey": "283",
+    "mbid": "053d552a-1718-42d0-82e8-2fdcc2d5b30e",
+    "position": 3,
+    "duration": 137973
+  },
+  {
+    "kind": "song",
+    "key": "18130",
+    "title": "Ob‐La‐Di, Ob‐La‐Da",
+    "artist": "The Beatles",
+    "albumKey": "283",
+    "mbid": "5118f7b4-eafc-491a-9158-ee646dff2236",
+    "position": 4,
+    "duration": 188826
+  },
+  {
+    "kind": "song",
+    "key": "18131",
+    "title": "Wild Honey Pie",
+    "artist": "The Beatles",
+    "albumKey": "283",
+    "mbid": "6ae75c90-5cb6-48f0-a262-6607659c884d",
+    "position": 5,
+    "duration": 52906
+  },
+  {
+    "kind": "song",
+    "key": "7591",
+    "title": "Brianstorm",
+    "artist": "Arctic Monkeys",
+    "albumKey": "542",
+    "mbid": "6ad56a7f-6e50-4fe8-8249-508ae990dfba",
+    "position": 1,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "7592",
+    "title": "Teddy Picker",
+    "artist": "Arctic Monkeys",
+    "albumKey": "542",
+    "mbid": "d0b676e6-471d-42a5-8d26-11a4580c161d",
+    "position": 2,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "7593",
+    "title": "D Is for Dangerous",
+    "artist": "Arctic Monkeys",
+    "albumKey": "542",
+    "mbid": "9ce6407c-41ee-4831-b087-73351ca503c0",
+    "position": 3,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "7594",
+    "title": "Balaclava",
+    "artist": "Arctic Monkeys",
+    "albumKey": "542",
+    "mbid": "19e395eb-2018-44ba-8bbf-cde37833c9f4",
+    "position": 4,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "7595",
+    "title": "Fluorescent Adolescent",
+    "artist": "Arctic Monkeys",
+    "albumKey": "542",
+    "mbid": "4810b42e-2bb1-4795-874b-85df8fd62ca9",
+    "position": 5,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "7613",
+    "title": "She’s Thunderstorms",
+    "artist": "Arctic Monkeys",
+    "albumKey": "544",
+    "mbid": "c28954bf-a222-45f0-8dd5-bc0b922edeab",
+    "position": 1,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "7614",
+    "title": "Black Treacle",
+    "artist": "Arctic Monkeys",
+    "albumKey": "544",
+    "mbid": "3a898c20-75f6-42ac-84d8-51ff5d33e324",
+    "position": 2,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "7615",
+    "title": "Brick by Brick",
+    "artist": "Arctic Monkeys",
+    "albumKey": "544",
+    "mbid": "e8b2c3a5-0595-47de-b82d-6f4ef17820ec",
+    "position": 3,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "7616",
+    "title": "The Hellcat Spangled Shalalala",
+    "artist": "Arctic Monkeys",
+    "albumKey": "544",
+    "mbid": "f9366bfc-0ec9-4c4a-9694-96e6089e212f",
+    "position": 4,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "7617",
+    "title": "Don’t Sit Down ’Cause I’ve Moved Your Chair",
+    "artist": "Arctic Monkeys",
+    "albumKey": "544",
+    "mbid": "51b42966-23f6-4728-8efd-f2abd98f8937",
+    "position": 5,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "8784",
+    "title": "Ring Ring",
+    "artist": "ABBA",
+    "albumKey": "634",
+    "mbid": "692a0e1e-0b76-47f1-b3f9-f70c15451979",
+    "position": 1,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "8785",
+    "title": "Another Town, Another Train",
+    "artist": "ABBA",
+    "albumKey": "634",
+    "mbid": "49fa64ab-c150-403f-a7c7-e6cd013dc006",
+    "position": 2,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "8786",
+    "title": "Disillusion",
+    "artist": "ABBA",
+    "albumKey": "634",
+    "mbid": "473f8d54-5685-4122-a872-ab5da1eaecdf",
+    "position": 3,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "8787",
+    "title": "People Need Love",
+    "artist": "ABBA",
+    "albumKey": "634",
+    "mbid": "5edf5416-9766-4ad7-9aa5-b8119f55da20",
+    "position": 4,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "8788",
+    "title": "I Saw It in the Mirror",
+    "artist": "ABBA",
+    "albumKey": "634",
+    "mbid": "a5d6c262-212e-4ff2-a1a6-1c3195c7b013",
+    "position": 5,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "8799",
+    "title": "Mamma Mia",
+    "artist": "ABBA",
+    "albumKey": "635",
+    "mbid": "5e0aa7e4-01cb-441c-9fc2-d89e890cb981",
+    "position": 1,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "8800",
+    "title": "Hey, Hey Helen",
+    "artist": "ABBA",
+    "albumKey": "635",
+    "mbid": "11d7c2ed-705d-43f5-af86-d28b4e6578de",
+    "position": 2,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "8801",
+    "title": "Tropical Loveland",
+    "artist": "ABBA",
+    "albumKey": "635",
+    "mbid": "a790e51a-3695-46bb-a9c9-686936277de4",
+    "position": 3,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "8802",
+    "title": "SOS",
+    "artist": "ABBA",
+    "albumKey": "635",
+    "mbid": "f2ada1c9-fa39-4d15-aa11-9bd798a885a9",
+    "position": 4,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "8803",
+    "title": "Man in the Middle",
+    "artist": "ABBA",
+    "albumKey": "635",
+    "mbid": "6fec9a09-8606-4422-a320-d82a8bb91f00",
+    "position": 5,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "8870",
+    "title": "Only the Strong Survive",
+    "artist": "Bruce Springsteen",
+    "albumKey": "642",
+    "mbid": "208eee95-25c4-4f22-a7e3-27811931d5c3",
+    "position": 1,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "8871",
+    "title": "Soul Days",
+    "artist": "Bruce Springsteen",
+    "albumKey": "642",
+    "mbid": "7a3dfc11-f901-4b7b-9626-45eb557f16b9",
+    "position": 2,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "8872",
+    "title": "Nightshift",
+    "artist": "Bruce Springsteen",
+    "albumKey": "642",
+    "mbid": "ac413c4f-f270-4c32-8adc-a17e3bd7b60f",
+    "position": 3,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "8873",
+    "title": "Do I Love You (Indeed I Do)",
+    "artist": "Bruce Springsteen",
+    "albumKey": "642",
+    "mbid": "22208708-427d-4e4f-991f-0bfd8e6a6bc0",
+    "position": 4,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "8874",
+    "title": "The Sun Ain’t Gonna Shine Anymore",
+    "artist": "Bruce Springsteen",
+    "albumKey": "642",
+    "mbid": "15e864bc-f33a-4613-b7f1-39a169c77ca9",
+    "position": 5,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "8911",
+    "title": "The Ties That Bind",
+    "artist": "Bruce Springsteen",
+    "albumKey": "646",
+    "mbid": "47b1592c-f0c6-4e1f-aa14-0e252643ff0e",
+    "position": 1,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "8912",
+    "title": "Sherry Darling",
+    "artist": "Bruce Springsteen",
+    "albumKey": "646",
+    "mbid": "fd40a72d-8b30-47d3-9f47-ac7482666482",
+    "position": 2,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "8913",
+    "title": "Jackson Cage",
+    "artist": "Bruce Springsteen",
+    "albumKey": "646",
+    "mbid": "1f5c2e45-cbf6-4b40-8b8d-49c6f69f74e5",
+    "position": 3,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "8914",
+    "title": "Two Hearts",
+    "artist": "Bruce Springsteen",
+    "albumKey": "646",
+    "mbid": "4fb5ec61-9a50-4411-9e46-59a7263f7d38",
+    "position": 4,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "8915",
+    "title": "Independence Day",
+    "artist": "Bruce Springsteen",
+    "albumKey": "646",
+    "mbid": "33b7cd4d-eb44-4ada-ae4e-7f780b0a8eac",
+    "position": 5,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "9702",
+    "title": "Jam of the Year",
+    "artist": "Prince",
+    "albumKey": "710",
+    "mbid": "048b7a2c-456e-4bf8-8b48-5e59ab7b2fd3",
+    "position": 1,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "9703",
+    "title": "Right Back Here in My Arms",
+    "artist": "Prince",
+    "albumKey": "710",
+    "mbid": "e0819a06-5c0d-4860-914e-39b1e118da1b",
+    "position": 2,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "9704",
+    "title": "Somebody’s Somebody",
+    "artist": "Prince",
+    "albumKey": "710",
+    "mbid": "79bde316-dc02-4e6b-baf1-40e7209e586a",
+    "position": 3,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "9705",
+    "title": "Get Yo Groove On",
+    "artist": "Prince",
+    "albumKey": "710",
+    "mbid": "96e04178-6e54-464e-8f1e-b90a4f8654ad",
+    "position": 4,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "9706",
+    "title": "Courtin’ Time",
+    "artist": "Prince",
+    "albumKey": "710",
+    "mbid": "3758c5e8-0eaa-4b8b-8e2f-547783aba189",
+    "position": 5,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "10135",
+    "title": "Life in Technicolor",
+    "artist": "Coldplay",
+    "albumKey": "742",
+    "mbid": "eb9567f3-5c4d-4496-9480-d71bfa050ef0",
+    "position": 1,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "10136",
+    "title": "Clocks",
+    "artist": "Coldplay",
+    "albumKey": "742",
+    "mbid": "5332d533-870e-42ed-b5cf-55946eeca33d",
+    "position": 2,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "10137",
+    "title": "In My Place",
+    "artist": "Coldplay",
+    "albumKey": "742",
+    "mbid": "4c931d44-c331-44de-80be-a9fe7589dd8c",
+    "position": 3,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "10138",
+    "title": "Yellow",
+    "artist": "Coldplay",
+    "albumKey": "742",
+    "mbid": "1201e4ed-2c8f-4b94-8bca-39548303b2cb",
+    "position": 4,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "10139",
+    "title": "Fix You",
+    "artist": "Coldplay",
+    "albumKey": "742",
+    "mbid": "9841e1af-b339-40ae-95ab-abdb954d4a00",
+    "position": 5,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "10209",
+    "title": "MOON MUSiC",
+    "artist": "Coldplay",
+    "albumKey": "748",
+    "mbid": "00b626bf-fd84-47f8-a439-f643e93663e4",
+    "position": 1,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "10210",
+    "title": "feelslikeimfallinginlove",
+    "artist": "Coldplay",
+    "albumKey": "748",
+    "mbid": "2f00af90-6b87-4808-8cb3-0c31bf40f374",
+    "position": 2,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "10211",
+    "title": "WE PRAY",
+    "artist": "Coldplay",
+    "albumKey": "748",
+    "mbid": "c89a6829-0b10-4892-b0c1-50ce2798f340",
+    "position": 3,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "10212",
+    "title": "JUPiTER",
+    "artist": "Coldplay",
+    "albumKey": "748",
+    "mbid": "2031fa16-d1ed-4846-ad2e-b8099a4e05f8",
+    "position": 4,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "10213",
+    "title": "GOOD FEELiNGS",
+    "artist": "Coldplay",
+    "albumKey": "748",
+    "mbid": "ca14f4c6-1795-47c4-9d76-b92048accd0c",
+    "position": 5,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "11082",
+    "title": "Consideration",
+    "artist": "Rihanna",
+    "albumKey": "821",
+    "mbid": "f7a18eea-d7a5-4b0d-aa33-ce57718a131a",
+    "position": 1,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "11083",
+    "title": "James Joint",
+    "artist": "Rihanna",
+    "albumKey": "821",
+    "mbid": "49e11c6b-a06e-4138-8aaa-ba471cec2ba7",
+    "position": 2,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "11084",
+    "title": "Kiss It Better",
+    "artist": "Rihanna",
+    "albumKey": "821",
+    "mbid": "ce079a88-fe62-41ae-be1d-b156b30963e8",
+    "position": 3,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "11085",
+    "title": "Work",
+    "artist": "Rihanna",
+    "albumKey": "821",
+    "mbid": "771e2d85-e47a-4438-bfd4-c760b97786cf",
+    "position": 4,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "11086",
+    "title": "Desperado",
+    "artist": "Rihanna",
+    "albumKey": "821",
+    "mbid": "4a1ecb54-2d42-483d-a2e9-db2694baa4c4",
+    "position": 5,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "11098",
+    "title": "Intro: Pray 4 Me",
+    "artist": "Rihanna",
+    "albumKey": "822",
+    "mbid": "344b6ca2-7d5a-4496-b5d5-2b74a4ff8a24",
+    "position": 1,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "11099",
+    "title": "Answer",
+    "artist": "Rihanna",
+    "albumKey": "822",
+    "mbid": "c8677fb3-dbe7-4099-a568-63643bfbba73",
+    "position": 2,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "11100",
+    "title": "World Peace",
+    "artist": "Rihanna",
+    "albumKey": "822",
+    "mbid": "39fa5a42-65dc-4668-8d1e-591e315930b4",
+    "position": 3,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "11101",
+    "title": "Interlude: Hold On",
+    "artist": "Rihanna",
+    "albumKey": "822",
+    "mbid": "f027b731-7fa9-43bb-a743-d0975b6ffce3",
+    "position": 4,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "11102",
+    "title": "Don't Even Try",
+    "artist": "Rihanna",
+    "albumKey": "822",
+    "mbid": "c1106bd5-9b88-42ee-ba05-0f7b1482d99e",
+    "position": 5,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "11398",
+    "title": "Allergies",
+    "artist": "Paul Simon",
+    "albumKey": "845",
+    "mbid": "08bf8d98-21cd-4b05-8c44-9f4c5d4efd4d",
+    "position": 1,
+    "duration": 279080
+  },
+  {
+    "kind": "song",
+    "key": "11399",
+    "title": "Hearts and Bones",
+    "artist": "Paul Simon",
+    "albumKey": "845",
+    "mbid": "02007820-e4fa-483e-9f1b-7e68b8ca9acd",
+    "position": 2,
+    "duration": 339293
+  },
+  {
+    "kind": "song",
+    "key": "11400",
+    "title": "When Numbers Get Serious",
+    "artist": "Paul Simon",
+    "albumKey": "845",
+    "mbid": "ee36dcf4-d58e-480e-97ff-f327fb779790",
+    "position": 3,
+    "duration": 206066
+  },
+  {
+    "kind": "song",
+    "key": "11401",
+    "title": "Think Too Much (b)",
+    "artist": "Paul Simon",
+    "albumKey": "845",
+    "mbid": "43020913-416a-4a8f-b509-f35d91eae99a",
+    "position": 4,
+    "duration": 165200
+  },
+  {
+    "kind": "song",
+    "key": "11402",
+    "title": "Song About the Moon",
+    "artist": "Paul Simon",
+    "albumKey": "845",
+    "mbid": "816e9a4e-40d5-43b7-9ee1-09b689da3468",
+    "position": 5,
+    "duration": 251426
+  },
+  {
+    "kind": "song",
+    "key": "11412",
+    "title": "Adiós hermanos",
+    "artist": "Paul Simon",
+    "albumKey": "846",
+    "mbid": "cad5acd5-f73d-4bed-a4ae-11946af6e097",
+    "position": 1,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "11413",
+    "title": "Born in Puerto Rico",
+    "artist": "Paul Simon",
+    "albumKey": "846",
+    "mbid": "6df22a32-af9f-4516-85e6-a59a69cd4df4",
+    "position": 2,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "11414",
+    "title": "Satin Summer Nights",
+    "artist": "Paul Simon",
+    "albumKey": "846",
+    "mbid": "b50d480b-8740-4cd9-9447-29320bcce7fc",
+    "position": 3,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "11415",
+    "title": "Bernadette",
+    "artist": "Paul Simon",
+    "albumKey": "846",
+    "mbid": "83673e00-eb7a-4145-ad1a-946113d4208a",
+    "position": 4,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "11416",
+    "title": "The Vampires",
+    "artist": "Paul Simon",
+    "albumKey": "846",
+    "mbid": "c509a444-4fc0-45d9-b732-ed91973e724a",
+    "position": 5,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "11691",
+    "title": "Crystal Ball",
+    "artist": "Prince",
+    "albumKey": "871",
+    "mbid": "19d8a022-8bc7-4be8-a029-f518b4460c92",
+    "position": 1,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "11692",
+    "title": "Dream Factory",
+    "artist": "Prince",
+    "albumKey": "871",
+    "mbid": "9117179b-1109-422e-8616-b5ac1a308d50",
+    "position": 2,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "11693",
+    "title": "Acknowledge Me",
+    "artist": "Prince",
+    "albumKey": "871",
+    "mbid": "c2f615f8-2be3-41e6-9e73-042569877442",
+    "position": 3,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "11694",
+    "title": "Ripopgodazippa",
+    "artist": "Prince",
+    "albumKey": "871",
+    "mbid": "500bf158-8b35-42af-bfcd-bfd74c2a38ff",
+    "position": 4,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "11695",
+    "title": "Love Sign (Shock G’s Silky Smooth remix)",
+    "artist": "Prince",
+    "albumKey": "871",
+    "mbid": "6f2e7950-4eb6-4628-9da2-d6346a755663",
+    "position": 5,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "12412",
+    "title": "Funeral for a Friend / Love Lies Bleeding",
+    "artist": "Elton John",
+    "albumKey": "929",
+    "mbid": "db96638f-c1b3-414a-b1df-bd25fec812c0",
+    "position": 1,
+    "duration": 665000
+  },
+  {
+    "kind": "song",
+    "key": "12413",
+    "title": "Candle in the Wind",
+    "artist": "Elton John",
+    "albumKey": "929",
+    "mbid": "a57af2bd-9226-468e-8d86-1b2265fc4ef1",
+    "position": 2,
+    "duration": 221000
+  },
+  {
+    "kind": "song",
+    "key": "12414",
+    "title": "Bennie and the Jets",
+    "artist": "Elton John",
+    "albumKey": "929",
+    "mbid": "5df9640d-217a-4480-bdc8-8173d137dd54",
+    "position": 3,
+    "duration": 310000
+  },
+  {
+    "kind": "song",
+    "key": "12415",
+    "title": "Goodbye Yellow Brick Road",
+    "artist": "Elton John",
+    "albumKey": "929",
+    "mbid": "e492bc5b-469e-497b-903d-64a9713deee0",
+    "position": 4,
+    "duration": 193000
+  },
+  {
+    "kind": "song",
+    "key": "12416",
+    "title": "This Song Has No Title",
+    "artist": "Elton John",
+    "albumKey": "929",
+    "mbid": "22abe160-0342-49da-934a-97f963563717",
+    "position": 5,
+    "duration": 138000
+  },
+  {
+    "kind": "song",
+    "key": "12458",
+    "title": "Your Starter For",
+    "artist": "Elton John",
+    "albumKey": "933",
+    "mbid": "1584bea0-3b38-4bb6-9af3-d8d0715e147f",
+    "position": 1,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "12459",
+    "title": "Tonight",
+    "artist": "Elton John",
+    "albumKey": "933",
+    "mbid": "6660d948-8a73-475c-bc46-f812287dd300",
+    "position": 2,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "12460",
+    "title": "One Horse Town",
+    "artist": "Elton John",
+    "albumKey": "933",
+    "mbid": "07d3ff4c-1ee0-48de-9789-2a27914f2840",
+    "position": 3,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "12461",
+    "title": "Chameleon",
+    "artist": "Elton John",
+    "albumKey": "933",
+    "mbid": "c6cf4ac1-7228-440c-a365-c8c4cc8676b0",
+    "position": 4,
+    "duration": null
+  },
+  {
+    "kind": "song",
+    "key": "12462",
+    "title": "Boogie Pilgrim",
+    "artist": "Elton John",
+    "albumKey": "933",
+    "mbid": "1e9529e5-c81c-4018-a24f-559af0377491",
+    "position": 5,
+    "duration": null
+  }
+]
